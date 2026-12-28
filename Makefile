@@ -10,10 +10,14 @@ BOARD := boards/primer20k
 CORE := rtl/third_party/arlet/ALU.v rtl/third_party/arlet/cpu.v
 MACHINE := $(CORE) rtl/microtan.v rtl/text_video.v
 DOCK := $(MACHINE) rtl/tmds.v $(BOARD)/dock.v
+USB_VENDOR := rtl/third_party/usb_hid_host
+USB := $(USB_VENDOR)/usb_hid_host.sv $(USB_VENDOR)/ukp.sv $(USB_VENDOR)/hid.sv \
+	$(USB_VENDOR)/usb_hid_host_rom.v rtl/hid_ascii.v $(BOARD)/usb3317.v $(BOARD)/usb_keyboard.v
+USB_ROM := $(USB_VENDOR)/usb_hid_host_rom.mem
 PART := GW2A-LV18PG256C8/I7
 FAMILY := GW2A-18
 
-.PHONY: all images sim bitstreams blink pattern phase1 program tanbug
+.PHONY: all images sim sim-tanbug bitstreams blink pattern phase1 phase2 program tanbug
 all: sim
 
 images:
@@ -22,15 +26,27 @@ images:
 build:
 	mkdir -p $@
 
-sim: images build/phase1_tb.vvp build/tmds_tb.vvp
+sim: images build/phase1_tb.vvp build/tmds_tb.vvp build/hid_ascii_tb.vvp
 	$(VVP) build/phase1_tb.vvp
 	$(VVP) build/tmds_tb.vvp
+	$(VVP) build/hid_ascii_tb.vvp
 
 build/phase1_tb.vvp: $(MACHINE) sim/phase1_tb.v | build
 	$(IVERILOG) -g2012 -s phase1_tb -o $@ $^
 
 build/tmds_tb.vvp: rtl/tmds.v sim/tmds_tb.v | build
 	$(IVERILOG) -g2012 -s tmds_tb -o $@ $^
+
+build/hid_ascii_tb.vvp: rtl/hid_ascii.v sim/hid_ascii_tb.v | build
+	$(IVERILOG) -g2012 -s hid_ascii_tb -o $@ $^
+
+sim-tanbug: build/tanbug_tb.vvp
+	test -n "$(ROM)" || { echo 'Supply ROM=/path/to/tanbug-v1.bin'; exit 1; }
+	$(PYTHON) scripts/images.py --out build/tanbug --tanbug "$(ROM)"
+	$(VVP) build/tanbug_tb.vvp
+
+build/tanbug_tb.vvp: $(CORE) rtl/microtan.v sim/tanbug_tb.v | build
+	$(IVERILOG) -g2012 -s tanbug_tb -o $@ $^
 
 bitstreams: blink pattern phase1
 blink: build/blink.fs
@@ -47,19 +63,23 @@ build/phase1.json: $(DOCK) images
 	$(YOSYS) -l build/phase1-synth.log -p 'read_verilog $(DOCK); synth_gowin -family gw2a -top dock -json $@'
 
 # Keep a diagnostic build distinct from a locally supplied TANBUG ROM.
-tanbug:
+phase2: tanbug
+tanbug: $(USB) $(USB_ROM)
 	test -n "$(ROM)" || { echo 'Supply ROM=/path/to/tanbug-v1.bin'; exit 1; }
 	$(PYTHON) scripts/images.py --out build/tanbug --tanbug "$(ROM)"
-	$(YOSYS) -l build/tanbug-synth.log -p 'read_verilog $(DOCK); chparam -set ROM_FILE "build/tanbug/monitor.hex" dock; synth_gowin -family gw2a -top dock -json build/tanbug.json'
+	$(YOSYS) -l build/tanbug-synth.log -p 'read_verilog -sv $(DOCK) $(USB); chparam -set USB_KEYBOARD 1 -set ROM_FILE "build/tanbug/monitor.hex" dock; synth_gowin -family gw2a -top dock -json build/tanbug.json'
 	$(MAKE) build/tanbug.fs
 
 build/blink.pnr.json: CST = $(BOARD)/blink.cst
 build/blink.pnr.json: $(BOARD)/blink.cst $(BOARD)/dock.sdc
 build/pattern.pnr.json build/phase1.pnr.json build/tanbug.pnr.json: CST = $(BOARD)/dock.cst
-build/pattern.pnr.json build/phase1.pnr.json build/tanbug.pnr.json: $(BOARD)/dock.cst $(BOARD)/dock.sdc
+build/pattern.pnr.json build/phase1.pnr.json build/tanbug.pnr.json: $(BOARD)/dock.cst
+build/tanbug.pnr.json: SDC = $(BOARD)/dock_usb.sdc
+build/tanbug.pnr.json: $(BOARD)/dock_usb.sdc
+SDC = $(BOARD)/dock.sdc
 
-build/%.pnr.json: build/%.json
-	$(NEXTPNR) --device $(PART) --vopt family=$(FAMILY) --vopt cst=$(CST) --freq 27 --sdc $(BOARD)/dock.sdc \
+build/%.pnr.json: build/%.json $(BOARD)/dock.sdc
+	$(NEXTPNR) --device $(PART) --vopt family=$(FAMILY) --vopt cst=$(CST) --freq 27 --sdc $(SDC) \
 		--json $< --write $@ --report build/$*-timing.json --log build/$*-pnr.log
 
 build/%.fs: build/%.pnr.json

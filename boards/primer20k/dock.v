@@ -1,5 +1,6 @@
 module dock #(
     parameter TEST_PATTERN = 0,
+    parameter USB_KEYBOARD = 0,
     parameter ROM_FILE = "build/monitor.hex"
 ) (
     input wire clk_27mhz,
@@ -9,7 +10,10 @@ module dock #(
     output wire tmds_clk_p,
     output wire tmds_clk_n,
     output wire [2:0] tmds_p,
-    output wire [2:0] tmds_n
+    output wire [2:0] tmds_n,
+    input wire usb_clk, usb_dir, usb_nxt,
+    output wire usb_reset_n, usb_stp, usb_connected_n,
+    inout wire [7:0] usb_data
 );
     reg [3:0] reset_pipe = 0;
     always @(posedge clk_27mhz or negedge reset_n) begin
@@ -53,14 +57,36 @@ module dock #(
 
     wire [8:0] cell_address;
     wire [7:0] cell_data;
+    wire key_valid, key_ready, keyboard_connected;
+    wire [6:0] key_ascii;
+    assign usb_connected_n = !keyboard_connected;
     generate
+        if (USB_KEYBOARD) begin : usb
+            usb_keyboard keyboard (
+                .clk(clk_27mhz), .reset(reset),
+                .phy_clk(usb_clk), .phy_dir(usb_dir), .phy_nxt(usb_nxt),
+                .phy_reset_n(usb_reset_n), .phy_stp(usb_stp), .phy_data(usb_data),
+                .connected(keyboard_connected),
+                .key_valid(key_valid), .key_ascii(key_ascii), .key_ready(key_ready)
+            );
+        end else begin : no_usb
+            assign usb_reset_n = 1'b1;
+            assign usb_stp = 1'b0;
+            assign usb_data = 8'bz;
+            assign keyboard_connected = 1'b0;
+            assign key_valid = 1'b0;
+            assign key_ascii = 7'd0;
+        end
+
         if (TEST_PATTERN) begin : pattern_only
             assign cell_data = 8'h20;
             assign cpu_probe = 1'b0;
+            assign key_ready = 1'b0;
         end else begin : machine
             microtan #(.ROM_FILE(ROM_FILE)) system (
                 .clk(clk_27mhz), .reset(reset), .pixel_clk(pixel_clk),
-                .cell_address(cell_address), .cell_data(cell_data), .cpu_cycle(cpu_probe)
+                .cell_address(cell_address), .cell_data(cell_data), .cpu_cycle(cpu_probe),
+                .key_valid(key_valid), .key_ascii(key_ascii), .key_ready(key_ready)
             );
         end
     endgenerate

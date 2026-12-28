@@ -6,7 +6,10 @@ module microtan #(
     input wire pixel_clk,
     input wire [8:0] cell_address,
     output reg [7:0] cell_data,
-    output wire cpu_cycle
+    output wire cpu_cycle,
+    input wire key_valid,
+    input wire [6:0] key_ascii,
+    output wire key_ready
 );
     reg [5:0] divider;
     assign cpu_cycle = divider == 6'd35;
@@ -27,6 +30,35 @@ module microtan #(
     localparam RAM = 2'd0, VIDEO = 2'd1, IO = 2'd2, ROM = 2'd3;
     wire [1:0] source = !address[15] ? (address[9] ? VIDEO : RAM) :
                         address[14] ? ROM : IO;
+    wire io_write = cpu_cycle && !reset && reset_vector_read && write_enable && source == IO;
+    reg [6:0] key_latch;
+    reg key_pending;
+    wire key_ack = io_write && address[1:0] == 2'd0;
+    assign key_ready = !key_pending || key_ack;
+    reg [3:0] nmi_delay;
+    // The expiry edge is sampled with the eighth enabled CPU cycle. The
+    // processor then sees the pending NMI at its following instruction boundary.
+    wire nmi = cpu_cycle && nmi_delay == 1;
+
+    always @(posedge clk) begin
+        if (reset) begin
+            key_pending <= 0;
+            key_latch <= 0;
+            nmi_delay <= 0;
+        end else begin
+            if (key_valid && key_ready) begin
+                key_latch <= key_ascii;
+                key_pending <= 1;
+            end else if (key_ack) begin
+                key_pending <= 0;
+            end
+
+            if (io_write && address[1:0] == 2'd1)
+                nmi_delay <= 8;
+            else if (cpu_cycle && nmi_delay != 0)
+                nmi_delay <= nmi_delay - 1'b1;
+        end
+    end
     wire [7:0] read_data = read_source == ROM ? rom_data :
                            read_source == VIDEO ? video_data :
                            read_source == RAM ? ram_data : io_data;
@@ -34,7 +66,7 @@ module microtan #(
     cpu processor (
         .clk(clk), .reset(reset), .RDY(cpu_cycle), .AB(address),
         .DI(read_data), .DO(write_data), .WE(write_enable),
-        .IRQ(1'b0), .NMI(1'b0)
+        .IRQ(key_pending), .NMI(nmi)
     );
 
     reg [7:0] ram [0:511];
@@ -42,8 +74,10 @@ module microtan #(
     reg [7:0] monitor [0:1023];
     integer index;
     initial begin
-        for (index = 0; index < 512; index = index + 1)
+        for (index = 0; index < 512; index = index + 1) begin
+            ram[index] = 0;
             video_ram[index] = 8'h20;
+        end
         $readmemh(ROM_FILE, monitor);
     end
 
@@ -72,8 +106,7 @@ module microtan #(
             if (source == ROM)
                 rom_data <= monitor[address[9:0]];
             if (source == IO)
-                // An idle ASCII keyboard reports no pending strobe.
-                io_data <= address[1:0] == 2'd3 ? 8'h00 : 8'hff;
+                io_data <= address[1:0] == 2'd3 ? {key_pending, key_latch} : 8'hff;
         end
     end
 

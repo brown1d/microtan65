@@ -8,7 +8,11 @@ module phase1_tb;
     wire [7:0] cell_data;
     wire cpu_cycle, active, hsync, vsync;
     wire [23:0] rgb;
-    microtan dut (clk, reset, pixel_clk, cell_address, cell_data, cpu_cycle);
+    microtan dut (
+        .clk(clk), .reset(reset), .pixel_clk(pixel_clk), .cell_address(cell_address),
+        .cell_data(cell_data), .cpu_cycle(cpu_cycle),
+        .key_valid(1'b0), .key_ascii(7'd0), .key_ready()
+    );
     text_video video (pixel_clk, pixel_reset, cell_address, cell_data,
                       active, hsync, vsync, rgb, 1'b0);
 

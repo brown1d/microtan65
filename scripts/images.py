@@ -163,11 +163,16 @@ def write_hex(path, data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=Path("build"))
-    parser.add_argument("--tanbug", type=Path, help="Local 1 KiB TANBUG v1 binary, mapped at $FC00")
+    parser.add_argument("--tanbug", type=Path, help="Local standalone ROM or a 2716 EPROM dump")
     args = parser.parse_args()
     monitor = args.tanbug.read_bytes() if args.tanbug else diagnostic()
-    if len(monitor) != 1024:
-        parser.error("TANBUG must be exactly 1024 bytes")
+    if args.tanbug:
+        if len(monitor) == 2048 and monitor[:1024] in (bytes(1024), b"\xff" * 1024):
+            monitor = monitor[1024:]
+        if len(monitor) != 1024:
+            parser.error("TANBUG requires a 1 KiB image or a 2 KiB 2716 dump with a blank lower half")
+        if int.from_bytes(monitor[1020:1022], "little") < 0xFC00:
+            parser.error("Standalone TANBUG reset vector must point into $FC00–$FFFF")
     args.out.mkdir(parents=True, exist_ok=True)
     write_hex(args.out / "monitor.hex", monitor)
     write_hex(args.out / "font.hex", font())

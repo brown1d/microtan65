@@ -42,19 +42,26 @@ The first bench build used OSS CAD Suite 2026-12-28, with Yosys 0.72+141, nextpn
 - The SIPEED USB-JTAG adapter detected the Gowin GW2A device, and all three images loaded into SRAM at 1 MHz JTAG.
 - The attached display showed the red, green, and blue bars. The integrated image showed `MICROTAN 65 RAM OK` with an alternating digit after the initial load, after a button reset, and after a Dock power cycle followed by an SRAM reload.
 - Both native Icarus testbenches passed. Place and route reported 42.61 MHz on the 27 MHz system clock domain and 101.17 MHz on the 25.2 MHz pixel clock domain. The integrated build uses 3,345 LUT4s and three block RAMs.
-- The CPU-cycle cadence passed in simulation. The scope measurement and TANBUG ROM boot remain open.
+- The CPU-cycle cadence passed in simulation. The scope measurement remains open.
 
-### Optional TANBUG v1 boot
+## Phase 2 — TANBUG and USB keyboard
 
-Supply a locally obtained 1,024-byte TANBUG v1 binary representing `$FC00–$FFFF` and run
+Use the Dock's user USB-C port in host mode with a wired USB HID keyboard and a USB-C host adapter. Use the USB-JTAG port for programming. The FPGA initializes the Dock's USB3317 in 6-pin serial mode and runs the HID host in the PHY's 60 MHz clock domain. The LED at N14 lights when the host has enumerated a device. [Sipeed Dock documentation](https://wiki.sipeed.com/primer20k) · [USB3317 serial-mode reference](https://github.com/kami4ka/tang_computer/blob/main/gateware/usb_host.py)
+
+Supply a local standalone TANBUG v1 ROM. The build accepts either a 1,024-byte binary mapped at `$FC00–$FFFF` or a 2,048-byte 2716 dump with a blank lower half. The bench build uses the upper half of `roms/TANBUGv1_2716.BIN`.
 
 ```sh
-make tanbug ROM=/absolute/path/to/tanbug-v1.bin
+make phase2 ROM=roms/TANBUGv1_2716.BIN
+make sim-tanbug ROM=roms/TANBUGv1_2716.BIN
 make program BITSTREAM=build/tanbug.fs
 ```
 
-Compare the monitor's boot display with the [Microtan manual](https://www.microtan.ukpc.net/MT65Manual_1.pdf). The original ROM is a separate compatibility check and the diagnostic bitstream builds independently.
+The US key map sends uppercase letters, shifted punctuation, and Control+A through Control+Z. Main Enter sends carriage return. Keypad Enter and Ctrl+J send linefeed for sequential memory entry. At `$BFF3`, bit 7 is keyboard-ready, and the other bits are ASCII. A write to `$BFF0` clears the pending keyboard interrupt. A write to `$BFF1` schedules the delayed NMI used by single-step. [Microtan system manual](https://www.geoff.org.uk/microtan/documentation/manuals/system-manual/) · [MAME Microtan timing reference](https://github.com/mamedev/mame/blob/master/src/mame/tangerine/microtan_m.cpp)
 
-## CPU core provenance
+The bench keyboard listed ROM bytes with `LFC00,1`, entered `A9 5A 00` at `$0100`, and ran the program with `G100`. TANBUG reported the accumulator as `5A`. Keyboard input returned after an unplug/replug without a Dock reset. The Icarus tests also passed TANBUG's `S`, `G` and `P` single-step sequence. Place and route met the 27 MHz system, 25.2 MHz pixel and 60 MHz USB clock constraints.
+
+## Third-party RTL
 
 The vendored [Arlet Ottens NMOS 6502 RTL](https://github.com/Arlet/verilog-6502) retains its original license notices. The module name `ALU` was changed to `arlet_alu` to avoid a collision with Gowin's hard ALU primitive. The upstream Git blobs are `ed8da62316dc16022e11a85da780e4dd8cb1c333` for `cpu.v` and `8d05fc03b0f982a556e5fb8eb9b22d0b8de1ee5a` for `ALU.v`.
+
+The keyboard host uses the [m1nl USB HID host dual-port RTL and UKP microcode](https://github.com/m1nl/usb_hid_host/tree/dualport) under [Apache 2.0](rtl/third_party/usb_hid_host/LICENSE). Port 0 is the Dock PHY. Port 1 is held disconnected. The imported top-level RTL and ROM blobs are `38ea18ef6f79fa874ee074adac6ddb9c6ad621cb` and `4a7897b05e99df9211aa16d0d7d8fc0d11edbe11`.
