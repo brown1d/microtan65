@@ -84,11 +84,11 @@ A combined 10 KiB BASIC image can be supplied as `BASIC=/path/to/basic.bin`. Add
 
 At TANBUG, enter `GE2ED` and accept the defaults for memory size and terminal width. On the TANRAM image BASIC scans more memory before displaying the second prompt. Enter `10 PRINT 2+3`, then use `LIST` and `RUN`. Both profiles ran the program and printed `5` on the Dock. Simulation confirmed the free-memory counts, repeated runs and the RAM, ROM and VIA boundaries. [Microtan BASIC user manual](https://bbproj.org/files/computer/machine-microtan-65/m65-basic-manual.pdf#page=5)
 
-The VIA models at `$BFC0–$BFCF` and `$BFE0–$BFEF` cover port and direction registers, interval timers and their IRQs. External pin handshakes, shift transfers and cassette behavior are still pending.
+The VIA models at `$BFC0–$BFCF` and `$BFE0–$BFEF` cover port and direction registers, interval timers and their IRQs. Phase 4 adds cassette input on the first VIA's CB2 pin.
 
-## Phase 4 — Teensy SD and SPI bring-up
+## Phase 4 — Cassette playback from microSD
 
-The Teensy 4.1 firmware mounts its built-in microSD slot and inventories the card through its USB serial port. The Tang build keeps the TANRAM machine running and polls the Teensy for mount status and file count over J6. The Tang sends each result over the Dock's USB-JTAG UART at 115200 baud.
+The Teensy 4.1 reads a cassette WAV from its built-in microSD slot and serves packed signal levels to the Tang over J6. The Tang buffers those levels and supplies the 22,050 Hz playback clock to the emulated TANEX cassette input. XBUG loads the program through the guest's VIA at the normal 0.75 MHz CPU speed.
 
 | Signal | Dock J6 | Teensy 4.1 |
 | --- | --- | --- |
@@ -104,18 +104,24 @@ Use 3.3 V logic, short wires and a common ground. Power each board through its o
 ```sh
 make phase4-teensy TEENSY_CONFIG=build/teensy-toolchain/arduino-cli.yaml
 make phase4-tang ROM=roms/TANBUGv1_2716.BIN \
-  BASIC_J2=roms/BASIC_J2.BIN BASIC_H2=roms/BASIC_H2.BIN BASIC_D3=roms/BASIC_D3.BIN
+  BASIC_J2=roms/BASIC_J2.BIN BASIC_H2=roms/BASIC_H2.BIN BASIC_D3=roms/BASIC_D3.BIN \
+  XBUG=roms/XBUG5_3.INT
 make sim-media
 make program BITSTREAM=build/phase4.fs
-python3 scripts/media_report.py teensy /dev/cu.usbmodemYOUR_PORT
-python3 scripts/media_report.py tang /dev/cu.usbserialYOUR_UART_PORT
 ```
 
-The Teensy build uses Teensyduino 1.62.0 and produces `build/phase4-teensy/phase4_media.ino.hex`. Load it with Teensy Loader after a brief Program button press. On the Teensy serial console, `L` lists the card, `R` remounts and lists it, and `P` prints SPI counters. [Teensy Loader instructions](https://www.pjrc.com/teensy/loader_cli.html)
+Use the archived XBUG 5.3 Intel HEX file at the `XBUG` path. The Teensy build uses Teensyduino 1.62.0 and produces `build/phase4-teensy/phase4_media.ino.hex`. Load it with Teensy Loader after a brief Program button press. On the Teensy serial console, `L` lists the card, `R` remounts and lists it, and `P` prints SPI counters. [Microtan firmware archive](https://www.microtan.ukpc.net/pageFirmware.html) · [Teensy Loader instructions](https://www.pjrc.com/teensy/loader_cli.html)
 
-The SPI probe uses 500 kHz, mode 0, MSB first. The Tang sends `A5 01 ID 00` in one chip-select frame. Once the Teensy raises READY, the Tang clocks a second frame with four zero bytes and receives `5A ID STATUS COUNT`. Status `01` means mounted and listed, `02` means mount failed, and `03` means the inventory was incomplete. The count includes hidden files and saturates at 255. A valid UART report starts with `SD`. A timeout prints `ER 00000000`; an invalid reply prints `ER` followed by the received word.
+1. Copy `LIFE.wav` to the SD card root. With the card in the Teensy, select it with `python3 scripts/media_report.py tape /dev/cu.usbmodemYOUR_PORT --wave /LIFE.wav`.
+2. At TANBUG, type `F` and press Enter to enter XBUG. Type `F,LIFE` and press Enter to wait for the FAST recording. [XBUG manual](https://www.microtan.ukpc.net/XBugManual.pdf#page=11)
+3. Start playback with `python3 scripts/media_report.py tape /dev/cu.usbmodemYOUR_PORT --play`. The Dock's USB-JTAG UART reports playback start, completion, or error at 115200 baud. To watch those events, run `python3 scripts/media_report.py deck /dev/cu.usbserialYOUR_UART_PORT --timeout 30` in a second terminal before starting playback.
+4. XBUG reports `LIFE.A  00B0`. Enter `G00B0` at TANBUG to run the loaded program. LIFE clears the screen and waits for input. Press `A` to place a live cell. Use `L` and `R` to move left and right, `M` and `D` to move up and down, and `G` to start evolving the pattern.
 
-On the bench, the `TEENSY` volume mounted and the Teensy counted 95 files, all under `.fseventsd` and `.Spotlight-V100`. The FPGA received the same count over SPI. The card contained no Microtan tape or disk images. This diagnostic reads the filesystem without modifying it. File transfer and guest cassette playback remain to be implemented.
+On the bench, the Dock reported playback complete, XBUG displayed the load address, and LIFE responded to movement and placed live cells on the HDMI display.
+
+Playback is read-only and accepts mono, 22,050 Hz RIFF/WAV in signed PCM16, signed PCM32, or IEEE float32, with up to 524,288 samples (about 23.8 seconds). The Teensy rejects an invalid file at selection. After a playback error, restart the XBUG load command and queue playback again.
+
+The SPI link runs at 500 kHz, mode 0, MSB first. Each request is one chip-select frame of `A5 COMMAND ID ARGUMENT`. The Tang waits for READY, then clocks four zero bytes in a second frame to read `5A ID DATA_HI DATA_LO` or an error headed by `E5`. Commands `10`, `11`, and `12` poll, open, and release a playback selection. Commands `80` through `FF` encode the top seven bits of the packed word offset, with the low byte in the argument. The earlier SD inventory probe uses command `01` on the same link.
 
 ## Third-party RTL
 

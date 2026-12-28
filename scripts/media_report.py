@@ -1,4 +1,4 @@
-"""Read the Teensy SD inventory or Tang SPI status from a local serial port."""
+"""Control Teensy cassette playback and read SD or Tang serial reports."""
 import argparse
 import os
 import select
@@ -7,7 +7,7 @@ import time
 import tty
 
 
-def read_report(port, kind, timeout, samples):
+def read_report(port, kind, timeout, samples, wave, play):
     fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
     old = termios.tcgetattr(fd)
     try:
@@ -17,10 +17,11 @@ def read_report(port, kind, timeout, samples):
         attributes[2] |= termios.CLOCAL | termios.CREAD
         termios.tcsetattr(fd, termios.TCSANOW, attributes)
         termios.tcflush(fd, termios.TCIFLUSH)
-        if kind == "teensy":
+        if kind in ("teensy", "tape"):
             # Opening USB CDC establishes the serial session for the sketch.
             time.sleep(0.2)
-            os.write(fd, b"l")
+            command = b"l" if kind == "teensy" else b"a" if play else f"m {wave}\n".encode()
+            os.write(fd, command)
         deadline = time.monotonic() + timeout
         pending = b""
         inventory_started = False
@@ -32,6 +33,14 @@ def read_report(port, kind, timeout, samples):
             part = os.read(fd, 4096)
             if not part:
                 break
+            if kind == "deck":
+                for event in part:
+                    if event in b"PDE":
+                        print({"P": "CASSETTE PLAYING", "D": "CASSETTE COMPLETE",
+                               "E": "CASSETTE TRANSFER ERROR"}[chr(event)], flush=True)
+                        if event != ord("P"):
+                            return event == ord("D")
+                continue
             pending += part
             while b"\n" in pending:
                 raw, pending = pending.split(b"\n", 1)
@@ -43,6 +52,10 @@ def read_report(port, kind, timeout, samples):
                         print(line, flush=True)
                     if inventory_started and line == "SD INVENTORY END":
                         return True
+                elif kind == "tape":
+                    if line.startswith(("TAPE LOADED", "TAPE QUEUED", "TAPE ERROR")):
+                        print(line, flush=True)
+                        return not line.startswith("TAPE ERROR")
                 elif len(line) == 11 and line[:3] in ("SD ", "ER "):
                     try:
                         word = bytes.fromhex(line[3:])
@@ -65,14 +78,21 @@ def read_report(port, kind, timeout, samples):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("teensy", "tang"))
+    parser.add_argument("kind", choices=("teensy", "tang", "tape", "deck"))
     parser.add_argument("port")
     parser.add_argument("--timeout", type=float, default=8)
     parser.add_argument("--samples", type=int, default=1, help="Number of valid Tang reports to capture")
+    tape = parser.add_mutually_exclusive_group()
+    tape.add_argument("--wave", help="WAV path on the Teensy SD card")
+    tape.add_argument("--play", action="store_true", help="Queue playback of the selected WAV")
     args = parser.parse_args()
     if args.samples < 1 or args.timeout <= 0:
         parser.error("samples and timeout must be positive")
-    if not read_report(args.port, args.kind, args.timeout, args.samples):
+    if (args.kind == "tape") != bool(args.wave or args.play):
+        parser.error("tape requires --wave or --play")
+    if args.wave and any(c in args.wave for c in "\r\n"):
+        parser.error("WAV path must be one line")
+    if not read_report(args.port, args.kind, args.timeout, args.samples, args.wave, args.play):
         parser.exit(1, "No complete report received before timeout\n")
 
 

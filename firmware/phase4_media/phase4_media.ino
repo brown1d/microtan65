@@ -1,11 +1,13 @@
 #include <Arduino.h>
 #include <SD.h>
+#include "cassette_wav.h"
 
 namespace {
 
 constexpr uint8_t readyPin = 14;
 constexpr uint8_t requestMagic = 0xa5;
 constexpr uint8_t responseMagic = 0x5a;
+constexpr uint8_t errorMagic = 0xe5;
 constexpr uint8_t statusCommand = 1;
 constexpr uint8_t mountedStatus = 1;
 constexpr uint8_t mountFailed = 2;
@@ -22,6 +24,55 @@ uint32_t spiBadFrames = 0;
 bool responseQueued = false;
 bool sdMounted = false;
 elapsedMillis responseAge;
+elapsedMillis tapeAge;
+DMAMEM uint8_t tape[65536];
+uint16_t tapeWords = 0;
+bool tapePending = false;
+bool tapeReserved = false;
+
+void selectTape(const char *path) {
+    if (tapeReserved || tapePending) {
+        Serial.println("TAPE ERROR playback already queued");
+        return;
+    }
+    tapeWords = 0;
+    File file = SD.open(path, FILE_READ);
+    if (!file || file.isDirectory()) {
+        Serial.println("TAPE ERROR cannot open WAV");
+        return;
+    }
+    const char *error = CassetteWav::pack(file, tape, sizeof tape, tapeWords);
+    file.close();
+    if (error)
+        Serial.printf("TAPE ERROR %s\n", error);
+    else
+        Serial.printf("TAPE LOADED %s words=%u\n", path, tapeWords);
+}
+
+uint16_t tapeCommand(uint8_t command, uint8_t argument, bool &ok) {
+    ok = true;
+    if (command == 0x10)
+        return tapePending;
+    if (command == 0x11 && (tapePending || tapeReserved)) {
+        tapePending = false;
+        tapeReserved = true;
+        tapeAge = 0;
+        return tapeWords;
+    }
+    if (command == 0x12) {
+        tapeReserved = false;
+        return 0;
+    }
+    if (command & 0x80) {
+        const uint16_t index = (uint16_t(command & 0x7f) << 8) | argument;
+        if (tapeReserved && index < tapeWords) {
+            tapeAge = 0;
+            return uint16_t(tape[2 * index]) << 8 | tape[2 * index + 1];
+        }
+    }
+    ok = false;
+    return invalidCommand;
+}
 
 bool enumerate(File &directory, char *path, size_t length, unsigned depth, bool print) {
     bool complete = true;
@@ -127,10 +178,13 @@ void serviceSpi() {
             ++spiRequests;
             const uint8_t command = word >> 16;
             const uint8_t sequence = word >> 8;
-            const uint8_t status = command == statusCommand ? mediaStatus : invalidCommand;
             const uint8_t files = fileCount > 255 ? 255 : fileCount;
-            LPSPI4_TDR = (uint32_t(responseMagic) << 24) | (uint32_t(sequence) << 16)
-                         | (uint32_t(status) << 8) | files;
+            bool ok = true;
+            const uint16_t payload = command == statusCommand ?
+                (uint16_t(mediaStatus) << 8) | files :
+                tapeCommand(command, uint8_t(word), ok);
+            LPSPI4_TDR = (uint32_t(ok ? responseMagic : errorMagic) << 24)
+                         | (uint32_t(sequence) << 16) | payload;
             responseAge = 0;
             responseQueued = true;
             digitalWriteFast(readyPin, HIGH);
@@ -162,8 +216,30 @@ void setup() {
 
 void loop() {
     serviceSpi();
+    if (tapeReserved && tapeAge > 2000)
+        tapeReserved = false;
     if (Serial.available()) {
-        switch (Serial.read()) {
+        const char key = Serial.read();
+        static char path[maxPath];
+        static size_t used;
+        static bool enteringPath, truncated;
+        if (enteringPath) {
+            if (key == '\r' || key == '\n') {
+                path[used] = 0;
+                enteringPath = false;
+                if (truncated || used == 0)
+                    Serial.println("TAPE ERROR invalid path");
+                else
+                    selectTape(path);
+            } else if (key != ' ' || used != 0) {
+                if (used + 1 < sizeof path)
+                    path[used++] = key;
+                else
+                    truncated = true;
+            }
+            return;
+        }
+        switch (key) {
             case 'l': case 'L':
                 inventory(true);
                 break;
@@ -175,6 +251,23 @@ void loop() {
                 Serial.printf("SD status=%u files=%lu SPI requests=%lu replies=%lu bad=%lu\n",
                               mediaStatus, (unsigned long)fileCount, (unsigned long)spiRequests,
                               (unsigned long)spiReplies, (unsigned long)spiBadFrames);
+                break;
+            case 'm': case 'M':
+                used = 0;
+                truncated = false;
+                enteringPath = true;
+                break;
+            case 'a': case 'A':
+                if (tapeWords && !tapeReserved) {
+                    tapePending = true;
+                    Serial.println("TAPE QUEUED");
+                } else {
+                    Serial.println("TAPE ERROR no tape selected or transfer active");
+                }
+                break;
+            case 'x': case 'X':
+                tapePending = false;
+                Serial.println("TAPE QUEUE CLEARED");
                 break;
         }
     }

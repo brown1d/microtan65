@@ -13,7 +13,8 @@ module microtan #(
     output wire cpu_cycle,
     input wire key_valid,
     input wire [6:0] key_ascii,
-    output wire key_ready
+    output wire key_ready,
+    input wire cassette_level
 );
     localparam DIVIDER_BITS = CLOCKS_PER_CPU_CYCLE > 1 ? $clog2(CLOCKS_PER_CPU_CYCLE) : 1;
     reg [DIVIDER_BITS-1:0] divider;
@@ -92,11 +93,13 @@ module microtan #(
         if (EXPANDED) begin : tanex
             tanex_via via1 (
                 .clk(clk), .reset(reset), .cycle(cpu_cycle), .select(via1_selected),
+                .cb2_in(cassette_level),
                 .write(bus_write), .rs(address[3:0]), .data_in(write_data),
                 .data_out(via1_data), .irq(via1_irq)
             );
             tanex_via via2 (
                 .clk(clk), .reset(reset), .cycle(cpu_cycle), .select(via2_selected),
+                .cb2_in(1'b1),
                 .write(bus_write), .rs(address[3:0]), .data_in(write_data),
                 .data_out(via2_data), .irq(via2_irq)
             );

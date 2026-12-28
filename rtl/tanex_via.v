@@ -1,6 +1,6 @@
 // TANEX 6522 register and interval-timer subset for the unconnected Phase 3 board.
 module tanex_via (
-    input wire clk, reset, cycle, select, write,
+    input wire clk, reset, cycle, select, write, cb2_in,
     input wire [3:0] rs,
     input wire [7:0] data_in,
     output reg [7:0] data_out,
@@ -11,6 +11,7 @@ module tanex_via (
     reg [7:0] t2_latch;
     reg t1_armed, t1_reload, t2_armed, pb7;
     reg [6:0] ifr, ier;
+    reg cb2_last;
     wire [7:0] port_a = ora | ~ddra;
     wire [7:0] port_b_latch = {acr[7] ? pb7 : orb[7], orb[6:0]};
     wire [7:0] port_b = port_b_latch | ~ddrb;
@@ -56,7 +57,12 @@ module tanex_via (
             pb7 <= 1;
             ifr <= 0;
             ier <= 0;
+            cb2_last <= 1;
         end else if (cycle) begin
+            cb2_last <= cb2_in;
+            // PCR[7:5] selects CB2 input mode, polarity and independent IRQ.
+            if (!pcr[7] && cb2_in != cb2_last && cb2_in == pcr[6])
+                ifr[3] <= 1;
             if (t1_reload) begin
                 t1 <= t1_latch;
                 t1_reload <= 0;
@@ -77,6 +83,9 @@ module tanex_via (
                     t2_armed <= 0;
                 end
             end
+
+            if (select && rs == 4'h0 && !pcr[7] && !pcr[5])
+                ifr[3] <= 0;
 
             if (select && write) begin
                 case (rs)

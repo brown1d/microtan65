@@ -9,7 +9,7 @@ module tanbug_tb;
 
     microtan #(.ROM_FILE("build/tanbug/monitor.hex")) dut (
         .clk(clk), .reset(reset), .pixel_clk(clk), .cell_address(9'b0),
-        .cell_data(), .cpu_cycle(), .key_ascii(key), .key_valid(key_valid), .key_ready(key_ready)
+        .cell_data(), .cpu_cycle(), .key_ascii(key), .key_valid(key_valid), .key_ready(key_ready), .cassette_level(1'b1)
     );
 
     task type_key(input [6:0] ascii);

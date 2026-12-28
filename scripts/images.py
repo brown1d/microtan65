@@ -167,6 +167,46 @@ def read_image(path, size):
     return data
 
 
+def read_xbug(path):
+    if path.suffix.lower() not in (".hex", ".ihx", ".int"):
+        return read_image(path, 2048)
+    image = {}
+    eof = False
+    origin = None
+    for number, line in enumerate(path.read_text(encoding="ascii").splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        error = f"{path}:{number}: invalid XBUG Intel HEX record"
+        if not line.startswith(":") or eof:
+            raise ValueError(error)
+        try:
+            record = bytes.fromhex(line[1:])
+        except ValueError as exc:
+            raise ValueError(error) from exc
+        if len(record) < 5 or len(record) != record[0] + 5 or sum(record) & 255:
+            raise ValueError(error)
+        address = int.from_bytes(record[1:3], "big")
+        if record[0] == 0 and ((record[3] == 1 and address == 0) or
+                               (record[3] == 0 and address in (0, 0x0800, 0xF800))):
+            eof = True
+        elif record[3] == 0 and record[0] != 0:
+            if origin is None:
+                origin = 0xF000 if address >= 0xF000 else 0
+            if not origin <= address or address + record[0] > origin + 2048:
+                raise ValueError(error)
+            for offset, value in enumerate(record[4:-1]):
+                key = address + offset - origin
+                if key in image:
+                    raise ValueError(error)
+                image[key] = value
+        else:
+            raise ValueError(error)
+    if not eof or not image:
+        raise ValueError(f"{path}: expected XBUG data and an Intel HEX EOF record")
+    return bytes(image.get(offset, 255) for offset in range(2048))
+
+
 def monitor_image(path, expanded):
     monitor = path.read_bytes() if path else diagnostic()
     if len(monitor) == 2048 and monitor[:1024] in (bytes(1024), b"\xff" * 1024):
@@ -187,7 +227,7 @@ def expanded_image(args, monitor):
         for path, start, size in zip(args.basic_parts, (0, 0x1000, 0x2000), (4096, 4096, 2048)):
             space[start:start + size] = read_image(path, size)
     if args.xbug:
-        space[0x3000:0x3800] = read_image(args.xbug, 2048)
+        space[0x3000:0x3800] = read_xbug(args.xbug)
     space[0x3800:] = monitor
     return space
 

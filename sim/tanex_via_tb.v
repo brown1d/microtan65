@@ -2,12 +2,12 @@
 module tanex_via_tb;
     reg clk = 0;
     always #5 clk = !clk;
-    reg reset = 1, cycle = 0, select = 0, write = 0;
+    reg reset = 1, cycle = 0, select = 0, write = 0, cb2 = 1;
     reg [3:0] rs = 0;
     reg [7:0] data_in = 0;
     wire [7:0] data_out;
     wire irq;
-    tanex_via dut (clk, reset, cycle, select, write, rs, data_in, data_out, irq);
+    tanex_via dut (clk, reset, cycle, select, write, cb2, rs, data_in, data_out, irq);
 
     task put(input [3:0] addr, input [7:0] value);
         @(negedge clk);
@@ -80,6 +80,21 @@ module tanex_via_tb;
         tick(1);
         if (!irq) $fatal(1, "Free-running timer did not fire again");
 
+        put(14, 8'h7f);
+        put(14, 8'h88);
+        put(12, 0);
+        cb2 = 0;
+        tick(1);
+        read_is(13, 8'hc8); // The unmasked T1 flag remains set.
+        put(0, 8'h00);
+        if (irq) $fatal(1, "CB2 flag survived port B access");
+        put(12, 8'h60); // Rising, independent.
+        cb2 = 1;
+        tick(1);
+        read_is(0, 8'hf0);
+        if (!irq) $fatal(1, "Independent CB2 flag was cleared by port B");
+        put(13, 8'h08);
+        if (irq) $fatal(1, "CB2 flag survived IFR clear");
         $display("PASS TANEX VIA: ports, timers, IRQ masks and acknowledge");
         $finish;
     end

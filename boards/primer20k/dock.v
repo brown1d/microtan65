@@ -3,7 +3,8 @@ module dock #(
     parameter USB_KEYBOARD = 0,
     parameter ROM_FILE = "build/monitor.hex",
     parameter [15:0] RAM_LIMIT = 16'h0000,
-    parameter MEDIA_PROBE = 0
+    parameter MEDIA_PROBE = 0,
+    parameter CASSETTE = 0
 ) (
     input wire clk_27mhz,
     input wire reset_n,
@@ -62,15 +63,24 @@ module dock #(
     wire [8:0] cell_address;
     wire [7:0] cell_data;
     wire key_valid, key_ready, keyboard_connected;
+    wire cassette_level;
     wire [6:0] key_ascii;
     assign usb_connected_n = !keyboard_connected;
     generate
-        if (MEDIA_PROBE) begin : media
+        if (CASSETTE) begin : cassette
+            cassette_deck storage (
+                .clk(clk_27mhz), .reset(reset), .ready(media_ready), .miso(media_miso),
+                .cs_n(media_cs_n), .sck(media_sck), .mosi(media_mosi), .uart_tx(media_uart_tx),
+                .tape_level(cassette_level)
+            );
+        end else if (MEDIA_PROBE) begin : media
+            assign cassette_level = 1'b1;
             media_probe storage (
                 .clk(clk_27mhz), .reset(reset), .ready(media_ready), .miso(media_miso),
                 .cs_n(media_cs_n), .sck(media_sck), .mosi(media_mosi), .uart_tx(media_uart_tx)
             );
         end else begin : no_media
+            assign cassette_level = 1'b1;
             assign media_cs_n = 1'b1;
             assign media_sck = 1'b0;
             assign media_mosi = 1'b0;
@@ -102,7 +112,8 @@ module dock #(
             microtan #(.ROM_FILE(ROM_FILE), .RAM_LIMIT(RAM_LIMIT)) system (
                 .clk(clk_27mhz), .reset(reset), .pixel_clk(pixel_clk),
                 .cell_address(cell_address), .cell_data(cell_data), .cpu_cycle(cpu_probe),
-                .key_valid(key_valid), .key_ascii(key_ascii), .key_ready(key_ready)
+                .key_valid(key_valid), .key_ascii(key_ascii), .key_ready(key_ready),
+                .cassette_level(cassette_level)
             );
         end
     endgenerate

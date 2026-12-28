@@ -11,7 +11,7 @@ module phase1_tb;
     microtan dut (
         .clk(clk), .reset(reset), .pixel_clk(pixel_clk), .cell_address(cell_address),
         .cell_data(cell_data), .cpu_cycle(cpu_cycle),
-        .key_valid(1'b0), .key_ascii(7'd0), .key_ready()
+        .key_valid(1'b0), .key_ascii(7'd0), .key_ready(), .cassette_level(1'b1)
     );
     text_video video (pixel_clk, pixel_reset, cell_address, cell_data,
                       active, hsync, vsync, rgb, 1'b0);

@@ -17,7 +17,7 @@ USB_VENDOR := rtl/third_party/usb_hid_host
 USB := $(USB_VENDOR)/usb_hid_host.sv $(USB_VENDOR)/ukp.sv $(USB_VENDOR)/hid.sv \
 	$(USB_VENDOR)/usb_hid_host_rom.v rtl/hid_ascii.v $(BOARD)/usb3317.v $(BOARD)/usb_keyboard.v
 USB_ROM := $(USB_VENDOR)/usb_hid_host_rom.mem
-MEDIA := $(BOARD)/media_spi.v $(BOARD)/media_probe.v
+MEDIA := $(BOARD)/media_spi.v $(BOARD)/media_probe.v $(BOARD)/media_rpc.v $(BOARD)/cassette_deck.v
 PART := GW2A-LV18PG256C8/I7
 FAMILY := GW2A-18
 
@@ -111,7 +111,7 @@ phase4-teensy:
 phase4-tang: $(USB) $(USB_ROM) $(MEDIA)
 	test -n "$(ROM)" || { echo 'Supply ROM=/path/to/tanbug.bin'; exit 1; }
 	$(PYTHON) scripts/images.py --out build/phase4 $(expansion_options)
-	$(YOSYS) -l build/phase4-synth.log -p 'read_verilog -sv $(DOCK) $(USB) $(MEDIA); chparam -set USB_KEYBOARD 1 -set RAM_LIMIT 48128 -set MEDIA_PROBE 1 -set ROM_FILE "build/phase4/monitor.hex" dock; synth_gowin -family gw2a -top dock -json build/phase4.json'
+	$(YOSYS) -l build/phase4-synth.log -p 'read_verilog -sv $(DOCK) $(USB) $(MEDIA); chparam -set USB_KEYBOARD 1 -set RAM_LIMIT 48128 -set CASSETTE 1 -set ROM_FILE "build/phase4/monitor.hex" dock; synth_gowin -family gw2a -top dock -json build/phase4.json'
 	$(MAKE) build/phase4.fs
 
 build/blink.pnr.json: CST = $(BOARD)/blink.cst
@@ -137,8 +137,12 @@ JTAG_FREQ ?= 1000000
 program: $(BITSTREAM)
 	$(LOADER) -b tangprimer20k --freq $(JTAG_FREQ) $(BITSTREAM)
 
-sim-media: build/media_probe_tb.vvp
+sim-media: build/media_probe_tb.vvp build/cassette_deck_tb.vvp
 	$(VVP) build/media_probe_tb.vvp
+	$(VVP) build/cassette_deck_tb.vvp
 
 build/media_probe_tb.vvp: $(MEDIA) sim/media_probe_tb.v | build
 	$(IVERILOG) -g2012 -s media_probe_tb -o $@ $^
+
+build/cassette_deck_tb.vvp: $(MEDIA) sim/cassette_deck_tb.v | build
+	$(IVERILOG) -g2012 -s cassette_deck_tb -o $@ $^
