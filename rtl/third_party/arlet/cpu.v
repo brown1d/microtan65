@@ -18,7 +18,7 @@
  * on the output pads if external memory is required.
  */
 
-module cpu( clk, reset, AB, DI, DO, WE, IRQ, NMI, RDY );
+module cpu( clk, reset, AB, DI, DO, WE, IRQ, NMI, RDY, SO );
 
 input clk;              // CPU clock 
 input reset;            // reset signal
@@ -27,6 +27,7 @@ input [7:0] DI;         // data in, read bus
 output [7:0] DO;        // data out, write bus
 output WE;              // write enable
 input IRQ;              // interrupt request
+input SO;                 // normalized pulse from the external set-overflow pin
 input NMI;              // non-maskable interrupt request
 input RDY;              // Ready signal. Pauses CPU when RDY=0 
 
@@ -80,6 +81,9 @@ parameter
         SEL_S    = 2'd1,
         SEL_X    = 2'd2, 
         SEL_Y    = 2'd3;
+
+// TANBUG 3.1 starts its power-on delay by decrementing X.
+initial AXYS[SEL_X] = 0;
 
 /*
  * define some signals for watching in simulator output

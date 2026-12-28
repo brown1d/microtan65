@@ -52,9 +52,9 @@ module cassette_deck_tb;
     integer clocks = 0, sample = 0, started_at;
     always @(posedge clk) begin
         clocks = clocks + 1;
-        if (dut.playing && !sample && dut.phase == 0)
+        if (dut.player.playing && !sample && dut.player.phase == 0)
             started_at = clocks - 1;
-        if (dut.playing && dut.phase >= 59951 && sample < 32) begin
+        if (dut.player.playing && dut.player.phase >= 59951 && sample < 32) begin
             if (clocks - started_at != ((sample + 1) * 60000 + 48) / 49)
                 $fatal(1, "Incorrect timing at sample %0d", sample);
             #1;
@@ -67,7 +67,7 @@ module cassette_deck_tb;
     initial begin
         repeat (3) @(negedge clk);
         reset = 0;
-        wait (dut.notify && dut.notification == "D");
+        wait (dut.player.notify && dut.player.notification == "D");
         if (sample != 32 || requests != 5 || tape_level !== 1)
             $fatal(1, "Incomplete cassette playback");
         $display("PASS cassette deck: SPI prefill and release, timed MSB-first playback, idle high");

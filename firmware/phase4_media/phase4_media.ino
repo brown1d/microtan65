@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <SD.h>
 #include "cassette_wav.h"
+#include "disk_image.h"
 
 namespace {
 
@@ -29,6 +30,7 @@ DMAMEM uint8_t tape[65536];
 uint16_t tapeWords = 0;
 bool tapePending = false;
 bool tapeReserved = false;
+DiskImage disk;
 
 void selectTape(const char *path) {
     if (tapeReserved || tapePending) {
@@ -180,9 +182,13 @@ void serviceSpi() {
             const uint8_t sequence = word >> 8;
             const uint8_t files = fileCount > 255 ? 255 : fileCount;
             bool ok = true;
-            const uint16_t payload = command == statusCommand ?
-                (uint16_t(mediaStatus) << 8) | files :
-                tapeCommand(command, uint8_t(word), ok);
+            uint16_t payload;
+            if (command == statusCommand)
+                payload = (uint16_t(mediaStatus) << 8) | files;
+            else if (command >= 0x20 && command < 0x50)
+                payload = disk.command(command, uint8_t(word), ok);
+            else
+                payload = tapeCommand(command, uint8_t(word), ok);
             LPSPI4_TDR = (uint32_t(ok ? responseMagic : errorMagic) << 24)
                          | (uint32_t(sequence) << 16) | payload;
             responseAge = 0;
@@ -222,15 +228,27 @@ void loop() {
         const char key = Serial.read();
         static char path[maxPath];
         static size_t used;
-        static bool enteringPath, truncated;
-        if (enteringPath) {
+        static char pathCommand;
+        static bool truncated;
+        if (pathCommand) {
             if (key == '\r' || key == '\n') {
                 path[used] = 0;
-                enteringPath = false;
-                if (truncated || used == 0)
-                    Serial.println("TAPE ERROR invalid path");
-                else
-                    selectTape(path);
+                if (pathCommand == 'M') {
+                    if (truncated || used == 0)
+                        Serial.println("TAPE ERROR invalid path");
+                    else
+                        selectTape(path);
+                } else if (truncated || used == 0) {
+                    Serial.println("DISK ERROR invalid path");
+                } else if (disk.mount(path, pathCommand == 'W')) {
+                    const uint16_t geometry = disk.geometry();
+                    Serial.printf("DISK MOUNTED %s tracks=%u sectors=%u mode=%s\n", path,
+                                  (geometry >> 8) & 127, geometry & 15,
+                                  geometry & 0x8000 ? "rw" : "ro");
+                } else {
+                    Serial.println("DISK ERROR cannot open a supported raw image");
+                }
+                pathCommand = 0;
             } else if (key != ' ' || used != 0) {
                 if (used + 1 < sizeof path)
                     path[used++] = key;
@@ -244,6 +262,7 @@ void loop() {
                 inventory(true);
                 break;
             case 'r': case 'R':
+                disk.eject();
                 sdMounted = SD.begin(BUILTIN_SDCARD);
                 inventory(true);
                 break;
@@ -253,9 +272,15 @@ void loop() {
                               (unsigned long)spiReplies, (unsigned long)spiBadFrames);
                 break;
             case 'm': case 'M':
+            case 'i': case 'I':
+            case 'w': case 'W':
                 used = 0;
                 truncated = false;
-                enteringPath = true;
+                pathCommand = key >= 'a' && key <= 'z' ? key - 'a' + 'A' : key;
+                break;
+            case 'j': case 'J':
+                disk.eject();
+                Serial.println("DISK EJECTED");
                 break;
             case 'a': case 'A':
                 if (tapeWords && !tapeReserved) {

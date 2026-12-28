@@ -8,6 +8,34 @@ module cassette_deck #(
     output wire cs_n, sck, mosi, uart_tx,
     output reg tape_level
 );
+    wire request, request_ready, reply_valid, reply_ok;
+    wire [7:0] command, argument;
+    wire [15:0] reply;
+    media_rpc rpc (
+        .clk(clk), .reset(reset), .request(request), .request_ready(request_ready),
+        .command(command), .argument(argument), .reply_valid(reply_valid),
+        .reply_ok(reply_ok), .reply_data(reply),
+        .ready(ready), .miso(miso), .cs_n(cs_n), .sck(sck), .mosi(mosi)
+    );
+    cassette_player #(.POLL_CYCLES(POLL_CYCLES), .PREFILL_WORDS(PREFILL_WORDS)) player (
+        .clk(clk), .reset(reset), .request(request), .request_ready(request_ready),
+        .command(command), .argument(argument), .reply_valid(reply_valid), .reply_ok(reply_ok),
+        .reply(reply), .uart_tx(uart_tx), .tape_level(tape_level)
+    );
+endmodule
+
+module cassette_player #(
+    parameter POLL_CYCLES = 1_350_000,
+    parameter PREFILL_WORDS = 512
+) (
+    input wire clk, reset,
+    output wire request,
+    input wire request_ready, reply_valid, reply_ok,
+    output wire [7:0] command, argument,
+    input wire [15:0] reply,
+    output wire uart_tx,
+    output reg tape_level
+);
     localparam POLL = 3'd0, OPEN = 3'd1, LOAD = 3'd2,
                RELEASE = 3'd3, DRAIN = 3'd4, ABORT = 3'd5;
     reg [2:0] state;
@@ -26,20 +54,13 @@ module cassette_deck #(
     reg notify;
     wire uart_idle;
 
-    wire request_ready, reply_valid, reply_ok;
-    wire [15:0] reply;
-    wire request = !outstanding &&
+    assign request = !outstanding &&
                    ((state == POLL && idle_ticks == POLL_CYCLES - 1) ||
                     state == OPEN || state == RELEASE || state == ABORT ||
                     (state == LOAD && used_words < 1024));
-    wire [7:0] command = state == POLL ? 8'h10 : state == OPEN ? 8'h11 :
+    assign command = state == POLL ? 8'h10 : state == OPEN ? 8'h11 :
                          state == LOAD ? {1'b1, fetched[14:8]} : 8'h12;
-    media_rpc rpc (
-        .clk(clk), .reset(reset), .request(request), .request_ready(request_ready),
-        .command(command), .argument(fetched[7:0]), .reply_valid(reply_valid),
-        .reply_ok(reply_ok), .reply_data(reply),
-        .ready(ready), .miso(miso), .cs_n(cs_n), .sck(sck), .mosi(mosi)
-    );
+    assign argument = fetched[7:0];
     media_uart uart (
         .clk(clk), .reset(reset), .start(notify), .data(notification),
         .idle(uart_idle), .tx(uart_tx)

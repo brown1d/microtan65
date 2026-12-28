@@ -10,18 +10,18 @@ TEENSY_CONFIG ?= build/teensy-toolchain/arduino-cli.yaml
 
 BOARD := boards/primer20k
 CORE := rtl/third_party/arlet/ALU.v rtl/third_party/arlet/cpu.v
-SYSTEM := $(CORE) rtl/microtan.v rtl/tanex_via.v
+SYSTEM := $(CORE) rtl/microtan.v rtl/tanex_via.v rtl/tandos_fdc.v
 MACHINE := $(SYSTEM) rtl/text_video.v
 DOCK := $(MACHINE) rtl/tmds.v $(BOARD)/dock.v
 USB_VENDOR := rtl/third_party/usb_hid_host
 USB := $(USB_VENDOR)/usb_hid_host.sv $(USB_VENDOR)/ukp.sv $(USB_VENDOR)/hid.sv \
 	$(USB_VENDOR)/usb_hid_host_rom.v rtl/hid_ascii.v $(BOARD)/usb3317.v $(BOARD)/usb_keyboard.v
 USB_ROM := $(USB_VENDOR)/usb_hid_host_rom.mem
-MEDIA := $(BOARD)/media_spi.v $(BOARD)/media_probe.v $(BOARD)/media_rpc.v $(BOARD)/cassette_deck.v
+MEDIA := $(BOARD)/media_spi.v $(BOARD)/media_probe.v $(BOARD)/media_rpc.v $(BOARD)/cassette_deck.v $(BOARD)/sector_spi.v $(BOARD)/dock_media.v
 PART := GW2A-LV18PG256C8/I7
 FAMILY := GW2A-18
 
-.PHONY: all images sim sim-tanbug sim-basic sim-media bitstreams blink pattern phase1 phase2 phase3 phase4 phase4-tang phase4-teensy program tanbug tanex tanram
+.PHONY: all images sim sim-tanbug sim-basic sim-media bitstreams blink pattern phase1 phase2 phase3 phase4 phase4-tang phase4-teensy phase5 phase5-tang phase5-teensy sim-tandos program tanbug tanex tanram
 all: sim
 
 images:
@@ -114,15 +114,27 @@ phase4-tang: $(USB) $(USB_ROM) $(MEDIA)
 	$(YOSYS) -l build/phase4-synth.log -p 'read_verilog -sv $(DOCK) $(USB) $(MEDIA); chparam -set USB_KEYBOARD 1 -set RAM_LIMIT 48128 -set CASSETTE 1 -set ROM_FILE "build/phase4/monitor.hex" dock; synth_gowin -family gw2a -top dock -json build/phase4.json'
 	$(MAKE) build/phase4.fs
 
+phase5: phase5-teensy phase5-tang
+phase5-teensy:
+	$(ARDUINO_CLI) --config-file "$(TEENSY_CONFIG)" compile --fqbn teensy:avr:teensy41 \
+		--build-path build/phase5-teensy firmware/phase4_media
+
+phase5_options = $(expansion_options) --tandos "$(TANDOS)"
+phase5-tang: $(USB) $(USB_ROM) $(MEDIA)
+	test -n "$(ROM)" && test -n "$(TANDOS)" || { echo 'Supply ROM=/path/to/tanbug-v31.bin TANDOS=/path/to/tandos.bin'; exit 1; }
+	$(PYTHON) scripts/images.py --out build/phase5 $(phase5_options)
+	$(YOSYS) -l build/phase5-synth.log -p 'read_verilog -sv $(DOCK) $(USB) $(MEDIA); chparam -set USB_KEYBOARD 1 -set RAM_LIMIT 48128 -set TANDOS 1 -set ROM_FILE "build/phase5/monitor.hex" dock; synth_gowin -family gw2a -top dock -json build/phase5.json'
+	$(MAKE) build/phase5.fs
+
 build/blink.pnr.json: CST = $(BOARD)/blink.cst
 build/blink.pnr.json: $(BOARD)/blink.cst $(BOARD)/dock.sdc
 build/pattern.pnr.json build/phase1.pnr.json build/tanbug.pnr.json build/tanex.pnr.json build/tanram.pnr.json: CST = $(BOARD)/dock.cst
 build/pattern.pnr.json build/phase1.pnr.json build/tanbug.pnr.json build/tanex.pnr.json build/tanram.pnr.json: $(BOARD)/dock.cst
 build/tanbug.pnr.json build/tanex.pnr.json build/tanram.pnr.json: SDC = $(BOARD)/dock_usb.sdc
 build/tanbug.pnr.json build/tanex.pnr.json build/tanram.pnr.json: $(BOARD)/dock_usb.sdc
-build/phase4.pnr.json: CST = $(BOARD)/dock.cst
-build/phase4.pnr.json: SDC = $(BOARD)/dock_usb.sdc
-build/phase4.pnr.json: $(BOARD)/dock.cst $(BOARD)/dock_usb.sdc
+build/phase4.pnr.json build/phase5.pnr.json: CST = $(BOARD)/dock.cst
+build/phase4.pnr.json build/phase5.pnr.json: SDC = $(BOARD)/dock_usb.sdc
+build/phase4.pnr.json build/phase5.pnr.json: $(BOARD)/dock.cst $(BOARD)/dock_usb.sdc
 SDC = $(BOARD)/dock.sdc
 
 build/%.pnr.json: build/%.json $(BOARD)/dock.sdc
@@ -146,3 +158,11 @@ build/media_probe_tb.vvp: $(MEDIA) sim/media_probe_tb.v | build
 
 build/cassette_deck_tb.vvp: $(MEDIA) sim/cassette_deck_tb.v | build
 	$(IVERILOG) -g2012 -s cassette_deck_tb -o $@ $^
+
+sim-tandos: build/tandos_tb.vvp
+	test -n "$(ROM)" && test -n "$(TANDOS)" && test -n "$(DISK)" || { echo 'Supply ROM=..., TANDOS=..., DISK=...'; exit 1; }
+	$(PYTHON) scripts/images.py --out build/phase5 $(phase5_options)
+	$(VVP) build/tandos_tb.vvp +IMAGE="$(DISK)"
+
+build/tandos_tb.vvp: $(SYSTEM) $(BOARD)/sector_spi.v sim/tandos_tb.sv | build
+	$(IVERILOG) -g2012 -s tandos_tb -o $@ $^

@@ -4,7 +4,9 @@ module dock #(
     parameter ROM_FILE = "build/monitor.hex",
     parameter [15:0] RAM_LIMIT = 16'h0000,
     parameter MEDIA_PROBE = 0,
-    parameter CASSETTE = 0
+    parameter CASSETTE = 0,
+    parameter TANDOS = 0,
+    parameter TANDOS_ROM_FILE = "build/phase5/tandos.hex"
 ) (
     input wire clk_27mhz,
     input wire reset_n,
@@ -65,21 +67,40 @@ module dock #(
     wire key_valid, key_ready, keyboard_connected;
     wire cassette_level;
     wire [6:0] key_ascii;
+    wire disk_start, disk_write, disk_available, disk_done, disk_success, disk_buffer_write;
+    wire [11:0] disk_lba;
+    wire [15:0] disk_geometry;
+    wire [7:0] disk_buffer_address, disk_buffer_data, disk_buffer_read;
     assign usb_connected_n = !keyboard_connected;
     generate
-        if (CASSETTE) begin : cassette
+        if (TANDOS) begin : disk
+            dock_media storage (
+                .clk(clk_27mhz), .reset(reset), .ready(media_ready), .miso(media_miso),
+                .cs_n(media_cs_n), .sck(media_sck), .mosi(media_mosi), .uart_tx(media_uart_tx),
+                .tape_level(cassette_level), .disk_start(disk_start), .disk_write(disk_write),
+                .disk_lba(disk_lba), .disk_available(disk_available), .disk_done(disk_done),
+                .disk_success(disk_success), .disk_geometry(disk_geometry),
+                .buffer_address(disk_buffer_address), .buffer_data(disk_buffer_data),
+                .buffer_write(disk_buffer_write), .buffer_read(disk_buffer_read)
+            );
+        end else begin : no_disk
+            assign {disk_available, disk_done, disk_success, disk_buffer_write} = 4'b0;
+            assign disk_geometry = 16'b0;
+            assign {disk_buffer_address, disk_buffer_data} = 16'b0;
+        end
+        if (!TANDOS && CASSETTE) begin : cassette
             cassette_deck storage (
                 .clk(clk_27mhz), .reset(reset), .ready(media_ready), .miso(media_miso),
                 .cs_n(media_cs_n), .sck(media_sck), .mosi(media_mosi), .uart_tx(media_uart_tx),
                 .tape_level(cassette_level)
             );
-        end else if (MEDIA_PROBE) begin : media
+        end else if (!TANDOS && MEDIA_PROBE) begin : media
             assign cassette_level = 1'b1;
             media_probe storage (
                 .clk(clk_27mhz), .reset(reset), .ready(media_ready), .miso(media_miso),
                 .cs_n(media_cs_n), .sck(media_sck), .mosi(media_mosi), .uart_tx(media_uart_tx)
             );
-        end else begin : no_media
+        end else if (!TANDOS) begin : no_media
             assign cassette_level = 1'b1;
             assign media_cs_n = 1'b1;
             assign media_sck = 1'b0;
@@ -109,11 +130,18 @@ module dock #(
             assign cpu_probe = 1'b0;
             assign key_ready = 1'b0;
         end else begin : machine
-            microtan #(.ROM_FILE(ROM_FILE), .RAM_LIMIT(RAM_LIMIT)) system (
+            microtan #(
+                .ROM_FILE(ROM_FILE), .RAM_LIMIT(RAM_LIMIT),
+                .TANDOS(TANDOS), .TANDOS_ROM_FILE(TANDOS_ROM_FILE)
+            ) system (
                 .clk(clk_27mhz), .reset(reset), .pixel_clk(pixel_clk),
                 .cell_address(cell_address), .cell_data(cell_data), .cpu_cycle(cpu_probe),
                 .key_valid(key_valid), .key_ascii(key_ascii), .key_ready(key_ready),
-                .cassette_level(cassette_level)
+                .cassette_level(cassette_level), .disk_start(disk_start), .disk_write(disk_write),
+                .disk_lba(disk_lba), .disk_available(disk_available), .disk_done(disk_done),
+                .disk_success(disk_success), .disk_geometry(disk_geometry),
+                .disk_buffer_address(disk_buffer_address), .disk_buffer_data(disk_buffer_data),
+                .disk_buffer_write(disk_buffer_write), .disk_buffer_read(disk_buffer_read)
             );
         end
     endgenerate

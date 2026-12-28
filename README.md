@@ -123,8 +123,38 @@ Playback is read-only and accepts mono, 22,050 Hz RIFF/WAV in signed PCM16, sign
 
 The SPI link runs at 500 kHz, mode 0, MSB first. Each request is one chip-select frame of `A5 COMMAND ID ARGUMENT`. The Tang waits for READY, then clocks four zero bytes in a second frame to read `5A ID DATA_HI DATA_LO` or an error headed by `E5`. Commands `10`, `11`, and `12` poll, open, and release a playback selection. Commands `80` through `FF` encode the top seven bits of the packed word offset, with the low byte in the argument. The earlier SD inventory probe uses command `01` on the same link.
 
+## Phase 5 — TANDOS floppy images on microSD
+
+This profile runs TANBUG 3.1 with the TANDOS 1.0 ROM. The Tang maps the DBASIC ROM at `$A800–$AFFF`, the TANDOS ROM at `$B000–$B7FF`, work RAM at `$B800–$BBFF`, and the controller registers at `$BF90–$BF94`. The Teensy reads and writes SD sectors. The Tang buffers a complete sector before read DRQ and collects a complete sector before sending a write to the Teensy. Cassette playback and floppy access share the Phase 4 SPI wiring. [TANDOS hardware and ROM map](https://www.microtan.ukpc.net/Microtan-R/TANDOSManual.pdf#page=11)
+
+Place the original TANBUG 3.1 binary and the physical 4 KiB TANDOS 1.0 EPROM dump in `roms/`. Use the raw TANDOS master image as the read-only test fixture and give it a separate filename on microSD, such as `TANDOS.IMG`. The documented master fixture has 80 tracks and 10 sectors per track. [ROM archive](https://www.microtan.ukpc.net/pageFirmware.html) · [TANDOS master image and format notes](https://github.com/geo255/microtan65/blob/main/docs/TANDOS.md)
+
+```sh
+make phase5 ROM=roms/TANBUGv31.BIN TANDOS=roms/TANDOSv1_0.BIN \
+  BASIC_J2=roms/BASIC_J2.BIN BASIC_H2=roms/BASIC_H2.BIN BASIC_D3=roms/BASIC_D3.BIN \
+  XBUG=roms/XBUG5_3.INT
+make program BITSTREAM=build/phase5.fs
+python3 scripts/media_report.py disk /dev/cu.usbmodemYOUR_PORT --image /TANDOS.IMG
+```
+
+Load `build/phase5-teensy/phase4_media.ino.hex` onto the Teensy with the same loader as Phase 4. On the HDMI display, wait for TANBUG's `0>` prompt, type `DIR`, and press Enter. The master lists `V1DRV0` and utilities including `DSAVE`, `DZAP`, and `DBASIC`. Enter `DLOAD DZAP` to load and start the sector editor. Mounts default to read-only. Select the image again after a Teensy reset. The Tang bitstream is loaded into SRAM. Run the programming command again if the Dock returns to its startup color bars. [TANDOS testing procedure](https://www.microtan.ukpc.net/Microtan-R/TANDOSManual.pdf#page=8)
+
+Use `--image /SCRATCH.IMG --writable` to enable writes to a disposable copy. To test a save, enter `DSAVE P5TEST.BIN`, then `0800` at START and `0807` at END. TANBUG returns to `0>`. Use `--eject` to close the image, mount the scratch copy read-only, and enter `DLOAD P5TEST.BIN` to reload the saved range. Drive `0:` supports raw single-sided images with 35, 40, or 80 tracks, 9 or 10 sectors per track, and 256 bytes per sector. Images start at track 0, sector 1 and store each track's sectors consecutively. Track formatting and direct HFE mounting are outside this profile.
+
+The shared link uses the Phase 4 frame format. `20–2F` stage a sector read by logical block number and `30` reads a staged 16-bit word by index. `40–4F` begin a sector write, `35` appends one byte, and `36` commits and syncs a full 256-byte sector. `38` reports geometry with writable in bit 15, tracks in bits 14–8, and sectors per track in bits 3–0. The logical block number uses the command's low nibble and the argument byte.
+
+On the bench, the master listed its directory and launched DZAP. The scratch image retained `P5TEST.BIN` across eject, read-only remount, and reload.
+
+Run the original-ROM regression with the full Phase 5 firmware set.
+
+```sh
+make sim-tandos ROM=roms/TANBUGv31.BIN TANDOS=roms/TANDOSv1_0.BIN \
+  BASIC_J2=roms/BASIC_J2.BIN BASIC_H2=roms/BASIC_H2.BIN BASIC_D3=roms/BASIC_D3.BIN \
+  XBUG=roms/XBUG5_3.INT DISK=/path/to/tandos_master.img
+```
+
 ## Third-party RTL
 
-The vendored [Arlet Ottens NMOS 6502 RTL](https://github.com/Arlet/verilog-6502) retains its original license notices. The module name `ALU` was changed to `arlet_alu` to avoid a collision with Gowin's hard ALU primitive. The upstream Git blobs are `ed8da62316dc16022e11a85da780e4dd8cb1c333` for `cpu.v` and `8d05fc03b0f982a556e5fb8eb9b22d0b8de1ee5a` for `ALU.v`.
+The vendored [Arlet Ottens NMOS 6502 RTL](https://github.com/Arlet/verilog-6502) retains its original license notices. The module name `ALU` was changed to `arlet_alu` to avoid a collision with Gowin's hard ALU primitive. The core also accepts a TANDOS set-overflow pulse and initializes X for TANBUG 3.1's power-on delay. The upstream Git blobs are `ed8da62316dc16022e11a85da780e4dd8cb1c333` for `cpu.v` and `8d05fc03b0f982a556e5fb8eb9b22d0b8de1ee5a` for `ALU.v`.
 
 The keyboard host uses the [m1nl USB HID host dual-port RTL and UKP microcode](https://github.com/m1nl/usb_hid_host/tree/dualport) under [Apache 2.0](rtl/third_party/usb_hid_host/LICENSE). Port 0 is the Dock PHY. Port 1 is held disconnected. The imported top-level RTL and ROM blobs are `38ea18ef6f79fa874ee074adac6ddb9c6ad621cb` and `4a7897b05e99df9211aa16d0d7d8fc0d11edbe11`.

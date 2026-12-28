@@ -241,12 +241,16 @@ def main():
     basic.add_argument("--basic", type=Path, help="Combined 10 KiB BASIC image")
     basic.add_argument("--basic-parts", nargs=3, type=Path, metavar=("J2", "H2", "D3"))
     parser.add_argument("--xbug", type=Path, help="Optional 2 KiB XBUG at $F000")
+    parser.add_argument("--tandos", type=Path, help="Physical 4 KiB TANDOS/DBASIC EPROM dump")
     args = parser.parse_args()
     if args.expanded and not args.tanbug:
         parser.error("Expanded builds require --tanbug")
     if not args.expanded and (args.basic or args.basic_parts or args.xbug):
         parser.error("BASIC and XBUG require --expanded")
+    if args.tandos and not args.expanded:
+        parser.error("TANDOS requires --expanded")
     try:
+        disk_rom = read_image(args.tandos, 4096) if args.tandos else None
         monitor = monitor_image(args.tanbug, args.expanded)
         if args.expanded:
             monitor = expanded_image(args, monitor)
@@ -254,6 +258,8 @@ def main():
         parser.error(str(error))
     args.out.mkdir(parents=True, exist_ok=True)
     write_hex(args.out / "monitor.hex", monitor)
+    if disk_rom is not None:
+        write_hex(args.out / "tandos.hex", disk_rom)
     write_hex(args.out / "font.hex", font())
 
 
