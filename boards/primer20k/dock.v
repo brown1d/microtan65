@@ -2,7 +2,8 @@ module dock #(
     parameter TEST_PATTERN = 0,
     parameter USB_KEYBOARD = 0,
     parameter ROM_FILE = "build/monitor.hex",
-    parameter [15:0] RAM_LIMIT = 16'h0000
+    parameter [15:0] RAM_LIMIT = 16'h0000,
+    parameter MEDIA_PROBE = 0
 ) (
     input wire clk_27mhz,
     input wire reset_n,
@@ -14,7 +15,9 @@ module dock #(
     output wire [2:0] tmds_n,
     input wire usb_clk, usb_dir, usb_nxt,
     output wire usb_reset_n, usb_stp, usb_connected_n,
-    inout wire [7:0] usb_data
+    inout wire [7:0] usb_data,
+    input wire media_ready, media_miso,
+    output wire media_cs_n, media_sck, media_mosi, media_uart_tx
 );
     reg [3:0] reset_pipe = 0;
     always @(posedge clk_27mhz or negedge reset_n) begin
@@ -62,6 +65,18 @@ module dock #(
     wire [6:0] key_ascii;
     assign usb_connected_n = !keyboard_connected;
     generate
+        if (MEDIA_PROBE) begin : media
+            media_probe storage (
+                .clk(clk_27mhz), .reset(reset), .ready(media_ready), .miso(media_miso),
+                .cs_n(media_cs_n), .sck(media_sck), .mosi(media_mosi), .uart_tx(media_uart_tx)
+            );
+        end else begin : no_media
+            assign media_cs_n = 1'b1;
+            assign media_sck = 1'b0;
+            assign media_mosi = 1'b0;
+            assign media_uart_tx = 1'b1;
+        end
+
         if (USB_KEYBOARD) begin : usb
             usb_keyboard keyboard (
                 .clk(clk_27mhz), .reset(reset),

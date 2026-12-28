@@ -86,6 +86,37 @@ At TANBUG, enter `GE2ED` and accept the defaults for memory size and terminal wi
 
 The VIA models at `$BFC0–$BFCF` and `$BFE0–$BFEF` cover port and direction registers, interval timers and their IRQs. External pin handshakes, shift transfers and cassette behavior are still pending.
 
+## Phase 4 — Teensy SD and SPI bring-up
+
+The Teensy 4.1 firmware mounts its built-in microSD slot and inventories the card through its USB serial port. The Tang build keeps the TANRAM machine running and polls the Teensy for mount status and file count over J6. The Tang sends each result over the Dock's USB-JTAG UART at 115200 baud.
+
+| Signal | Dock J6 | Teensy 4.1 |
+| --- | --- | --- |
+| SCK | 5 (B12) | 13 |
+| MOSI | 6 (C12) | 12, SDI |
+| MISO | 7 (B13) | 11, SDO |
+| CS, active low | 8 (A14) | 10 |
+| READY, active high | 9 (B14) | 14 |
+| Ground | 3 or 4 | GND |
+
+Use 3.3 V logic, short wires and a common ground. Power each board through its own USB device connector and leave the power rails disconnected between boards. [Dock J6 pinout](https://github.com/terenceang/tang-primer-20k-starter/blob/main/docs/pinout.md#rgb-lcd-480272-rgb565--pmods-j5j6) · [Teensy 4.1 pinout](https://www.pjrc.com/teensy/card11b_rev4_web.pdf)
+
+```sh
+make phase4-teensy TEENSY_CONFIG=build/teensy-toolchain/arduino-cli.yaml
+make phase4-tang ROM=roms/TANBUGv1_2716.BIN \
+  BASIC_J2=roms/BASIC_J2.BIN BASIC_H2=roms/BASIC_H2.BIN BASIC_D3=roms/BASIC_D3.BIN
+make sim-media
+make program BITSTREAM=build/phase4.fs
+python3 scripts/media_report.py teensy /dev/cu.usbmodemYOUR_PORT
+python3 scripts/media_report.py tang /dev/cu.usbserialYOUR_UART_PORT
+```
+
+The Teensy build uses Teensyduino 1.62.0 and produces `build/phase4-teensy/phase4_media.ino.hex`. Load it with Teensy Loader after a brief Program button press. On the Teensy serial console, `L` lists the card, `R` remounts and lists it, and `P` prints SPI counters. [Teensy Loader instructions](https://www.pjrc.com/teensy/loader_cli.html)
+
+The SPI probe uses 500 kHz, mode 0, MSB first. The Tang sends `A5 01 ID 00` in one chip-select frame. Once the Teensy raises READY, the Tang clocks a second frame with four zero bytes and receives `5A ID STATUS COUNT`. Status `01` means mounted and listed, `02` means mount failed, and `03` means the inventory was incomplete. The count includes hidden files and saturates at 255. A valid UART report starts with `SD`. A timeout prints `ER 00000000`; an invalid reply prints `ER` followed by the received word.
+
+On the bench, the `TEENSY` volume mounted and the Teensy counted 95 files, all under `.fseventsd` and `.Spotlight-V100`. The FPGA received the same count over SPI. The card contained no Microtan tape or disk images. This diagnostic reads the filesystem without modifying it. File transfer and guest cassette playback remain to be implemented.
+
 ## Third-party RTL
 
 The vendored [Arlet Ottens NMOS 6502 RTL](https://github.com/Arlet/verilog-6502) retains its original license notices. The module name `ALU` was changed to `arlet_alu` to avoid a collision with Gowin's hard ALU primitive. The upstream Git blobs are `ed8da62316dc16022e11a85da780e4dd8cb1c333` for `cpu.v` and `8d05fc03b0f982a556e5fb8eb9b22d0b8de1ee5a` for `ALU.v`.

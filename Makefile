@@ -5,6 +5,8 @@ YOSYS ?= yosys
 NEXTPNR ?= nextpnr-himbaechel
 GOWIN_PACK ?= gowin_pack
 LOADER ?= openFPGALoader
+ARDUINO_CLI ?= arduino-cli
+TEENSY_CONFIG ?= build/teensy-toolchain/arduino-cli.yaml
 
 BOARD := boards/primer20k
 CORE := rtl/third_party/arlet/ALU.v rtl/third_party/arlet/cpu.v
@@ -15,10 +17,11 @@ USB_VENDOR := rtl/third_party/usb_hid_host
 USB := $(USB_VENDOR)/usb_hid_host.sv $(USB_VENDOR)/ukp.sv $(USB_VENDOR)/hid.sv \
 	$(USB_VENDOR)/usb_hid_host_rom.v rtl/hid_ascii.v $(BOARD)/usb3317.v $(BOARD)/usb_keyboard.v
 USB_ROM := $(USB_VENDOR)/usb_hid_host_rom.mem
+MEDIA := $(BOARD)/media_spi.v $(BOARD)/media_probe.v
 PART := GW2A-LV18PG256C8/I7
 FAMILY := GW2A-18
 
-.PHONY: all images sim sim-tanbug sim-basic bitstreams blink pattern phase1 phase2 phase3 program tanbug tanex tanram
+.PHONY: all images sim sim-tanbug sim-basic sim-media bitstreams blink pattern phase1 phase2 phase3 phase4 phase4-tang phase4-teensy program tanbug tanex tanram
 all: sim
 
 images:
@@ -100,12 +103,26 @@ tanex tanram: $(USB) $(USB_ROM)
 	$(YOSYS) -l build/$@-synth.log -p 'read_verilog -sv $(DOCK) $(USB); chparam -set USB_KEYBOARD 1 -set RAM_LIMIT $(RAM_END) -set ROM_FILE "build/$@/monitor.hex" dock; synth_gowin -family gw2a -top dock -json build/$@.json'
 	$(MAKE) build/$@.fs
 
+phase4: phase4-teensy phase4-tang
+phase4-teensy:
+	$(ARDUINO_CLI) --config-file "$(TEENSY_CONFIG)" compile --fqbn teensy:avr:teensy41 \
+		--build-path build/phase4-teensy firmware/phase4_media
+
+phase4-tang: $(USB) $(USB_ROM) $(MEDIA)
+	test -n "$(ROM)" || { echo 'Supply ROM=/path/to/tanbug.bin'; exit 1; }
+	$(PYTHON) scripts/images.py --out build/phase4 $(expansion_options)
+	$(YOSYS) -l build/phase4-synth.log -p 'read_verilog -sv $(DOCK) $(USB) $(MEDIA); chparam -set USB_KEYBOARD 1 -set RAM_LIMIT 48128 -set MEDIA_PROBE 1 -set ROM_FILE "build/phase4/monitor.hex" dock; synth_gowin -family gw2a -top dock -json build/phase4.json'
+	$(MAKE) build/phase4.fs
+
 build/blink.pnr.json: CST = $(BOARD)/blink.cst
 build/blink.pnr.json: $(BOARD)/blink.cst $(BOARD)/dock.sdc
 build/pattern.pnr.json build/phase1.pnr.json build/tanbug.pnr.json build/tanex.pnr.json build/tanram.pnr.json: CST = $(BOARD)/dock.cst
 build/pattern.pnr.json build/phase1.pnr.json build/tanbug.pnr.json build/tanex.pnr.json build/tanram.pnr.json: $(BOARD)/dock.cst
 build/tanbug.pnr.json build/tanex.pnr.json build/tanram.pnr.json: SDC = $(BOARD)/dock_usb.sdc
 build/tanbug.pnr.json build/tanex.pnr.json build/tanram.pnr.json: $(BOARD)/dock_usb.sdc
+build/phase4.pnr.json: CST = $(BOARD)/dock.cst
+build/phase4.pnr.json: SDC = $(BOARD)/dock_usb.sdc
+build/phase4.pnr.json: $(BOARD)/dock.cst $(BOARD)/dock_usb.sdc
 SDC = $(BOARD)/dock.sdc
 
 build/%.pnr.json: build/%.json $(BOARD)/dock.sdc
@@ -119,3 +136,9 @@ BITSTREAM ?= build/phase1.fs
 JTAG_FREQ ?= 1000000
 program: $(BITSTREAM)
 	$(LOADER) -b tangprimer20k --freq $(JTAG_FREQ) $(BITSTREAM)
+
+sim-media: build/media_probe_tb.vvp
+	$(VVP) build/media_probe_tb.vvp
+
+build/media_probe_tb.vvp: $(MEDIA) sim/media_probe_tb.v | build
+	$(IVERILOG) -g2012 -s media_probe_tb -o $@ $^
