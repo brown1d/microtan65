@@ -1,7 +1,8 @@
 module dock #(
     parameter TEST_PATTERN = 0,
     parameter USB_KEYBOARD = 0,
-    parameter ROM_FILE = "build/monitor.hex"
+    parameter ROM_FILE = "build/monitor.hex",
+    parameter [15:0] RAM_LIMIT = 16'h0000
 ) (
     input wire clk_27mhz,
     input wire reset_n,
@@ -83,7 +84,7 @@ module dock #(
             assign cpu_probe = 1'b0;
             assign key_ready = 1'b0;
         end else begin : machine
-            microtan #(.ROM_FILE(ROM_FILE)) system (
+            microtan #(.ROM_FILE(ROM_FILE), .RAM_LIMIT(RAM_LIMIT)) system (
                 .clk(clk_27mhz), .reset(reset), .pixel_clk(pixel_clk),
                 .cell_address(cell_address), .cell_data(cell_data), .cpu_cycle(cpu_probe),
                 .key_valid(key_valid), .key_ascii(key_ascii), .key_ready(key_ready)

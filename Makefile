@@ -8,7 +8,8 @@ LOADER ?= openFPGALoader
 
 BOARD := boards/primer20k
 CORE := rtl/third_party/arlet/ALU.v rtl/third_party/arlet/cpu.v
-MACHINE := $(CORE) rtl/microtan.v rtl/text_video.v
+SYSTEM := $(CORE) rtl/microtan.v rtl/tanex_via.v
+MACHINE := $(SYSTEM) rtl/text_video.v
 DOCK := $(MACHINE) rtl/tmds.v $(BOARD)/dock.v
 USB_VENDOR := rtl/third_party/usb_hid_host
 USB := $(USB_VENDOR)/usb_hid_host.sv $(USB_VENDOR)/ukp.sv $(USB_VENDOR)/hid.sv \
@@ -17,7 +18,7 @@ USB_ROM := $(USB_VENDOR)/usb_hid_host_rom.mem
 PART := GW2A-LV18PG256C8/I7
 FAMILY := GW2A-18
 
-.PHONY: all images sim sim-tanbug bitstreams blink pattern phase1 phase2 program tanbug
+.PHONY: all images sim sim-tanbug sim-basic bitstreams blink pattern phase1 phase2 phase3 program tanbug tanex tanram
 all: sim
 
 images:
@@ -26,10 +27,11 @@ images:
 build:
 	mkdir -p $@
 
-sim: images build/phase1_tb.vvp build/tmds_tb.vvp build/hid_ascii_tb.vvp
+sim: images build/phase1_tb.vvp build/tmds_tb.vvp build/hid_ascii_tb.vvp build/tanex_via_tb.vvp
 	$(VVP) build/phase1_tb.vvp
 	$(VVP) build/tmds_tb.vvp
 	$(VVP) build/hid_ascii_tb.vvp
+	$(VVP) build/tanex_via_tb.vvp
 
 build/phase1_tb.vvp: $(MACHINE) sim/phase1_tb.v | build
 	$(IVERILOG) -g2012 -s phase1_tb -o $@ $^
@@ -40,13 +42,30 @@ build/tmds_tb.vvp: rtl/tmds.v sim/tmds_tb.v | build
 build/hid_ascii_tb.vvp: rtl/hid_ascii.v sim/hid_ascii_tb.v | build
 	$(IVERILOG) -g2012 -s hid_ascii_tb -o $@ $^
 
+build/tanex_via_tb.vvp: rtl/tanex_via.v sim/tanex_via_tb.v | build
+	$(IVERILOG) -g2012 -s tanex_via_tb -o $@ $^
+
 sim-tanbug: build/tanbug_tb.vvp
 	test -n "$(ROM)" || { echo 'Supply ROM=/path/to/tanbug-v1.bin'; exit 1; }
 	$(PYTHON) scripts/images.py --out build/tanbug --tanbug "$(ROM)"
 	$(VVP) build/tanbug_tb.vvp
 
-build/tanbug_tb.vvp: $(CORE) rtl/microtan.v sim/tanbug_tb.v | build
+build/tanbug_tb.vvp: $(SYSTEM) sim/tanbug_tb.v | build
 	$(IVERILOG) -g2012 -s tanbug_tb -o $@ $^
+
+build/basic_tanex.vvp build/basic_tanram.vvp: $(SYSTEM) sim/basic_tb.sv | build
+	$(IVERILOG) -g2012 -s basic_tb -Pbasic_tb.PROFILE='"$(PROFILE)"' -Pbasic_tb.RAM_LIMIT=$(RAM_END) -o $@ $^
+build/basic_tanex.vvp: PROFILE = tanex
+build/basic_tanex.vvp: RAM_END = 8192
+build/basic_tanram.vvp: PROFILE = tanram
+build/basic_tanram.vvp: RAM_END = 48128
+
+sim-basic: build/basic_tanex.vvp build/basic_tanram.vvp
+	test -n "$(ROM)" || { echo 'Supply ROM=/path/to/tanbug.bin and BASIC ROMs'; exit 1; }
+	$(PYTHON) scripts/images.py --out build/tanex $(expansion_options)
+	$(PYTHON) scripts/images.py --out build/tanram $(expansion_options)
+	$(VVP) build/basic_tanex.vvp
+	$(VVP) build/basic_tanram.vvp
 
 bitstreams: blink pattern phase1
 blink: build/blink.fs
@@ -70,12 +89,23 @@ tanbug: $(USB) $(USB_ROM)
 	$(YOSYS) -l build/tanbug-synth.log -p 'read_verilog -sv $(DOCK) $(USB); chparam -set USB_KEYBOARD 1 -set ROM_FILE "build/tanbug/monitor.hex" dock; synth_gowin -family gw2a -top dock -json build/tanbug.json'
 	$(MAKE) build/tanbug.fs
 
+phase3: tanex
+tanex: RAM_END = 8192
+tanram: RAM_END = 48128
+basic_options = $(if $(BASIC),--basic "$(BASIC)",$(if $(strip $(BASIC_J2)$(BASIC_H2)$(BASIC_D3)),--basic-parts "$(BASIC_J2)" "$(BASIC_H2)" "$(BASIC_D3)"))
+expansion_options = --expanded --tanbug "$(ROM)" $(basic_options) $(if $(XBUG),--xbug "$(XBUG)")
+tanex tanram: $(USB) $(USB_ROM)
+	test -n "$(ROM)" || { echo 'Supply ROM=/path/to/tanbug.bin'; exit 1; }
+	$(PYTHON) scripts/images.py --out build/$@ $(expansion_options)
+	$(YOSYS) -l build/$@-synth.log -p 'read_verilog -sv $(DOCK) $(USB); chparam -set USB_KEYBOARD 1 -set RAM_LIMIT $(RAM_END) -set ROM_FILE "build/$@/monitor.hex" dock; synth_gowin -family gw2a -top dock -json build/$@.json'
+	$(MAKE) build/$@.fs
+
 build/blink.pnr.json: CST = $(BOARD)/blink.cst
 build/blink.pnr.json: $(BOARD)/blink.cst $(BOARD)/dock.sdc
-build/pattern.pnr.json build/phase1.pnr.json build/tanbug.pnr.json: CST = $(BOARD)/dock.cst
-build/pattern.pnr.json build/phase1.pnr.json build/tanbug.pnr.json: $(BOARD)/dock.cst
-build/tanbug.pnr.json: SDC = $(BOARD)/dock_usb.sdc
-build/tanbug.pnr.json: $(BOARD)/dock_usb.sdc
+build/pattern.pnr.json build/phase1.pnr.json build/tanbug.pnr.json build/tanex.pnr.json build/tanram.pnr.json: CST = $(BOARD)/dock.cst
+build/pattern.pnr.json build/phase1.pnr.json build/tanbug.pnr.json build/tanex.pnr.json build/tanram.pnr.json: $(BOARD)/dock.cst
+build/tanbug.pnr.json build/tanex.pnr.json build/tanram.pnr.json: SDC = $(BOARD)/dock_usb.sdc
+build/tanbug.pnr.json build/tanex.pnr.json build/tanram.pnr.json: $(BOARD)/dock_usb.sdc
 SDC = $(BOARD)/dock.sdc
 
 build/%.pnr.json: build/%.json $(BOARD)/dock.sdc

@@ -160,19 +160,58 @@ def write_hex(path, data):
     path.write_text("".join(f"{value:02x}\n" for value in data), encoding="ascii")
 
 
+def read_image(path, size):
+    data = path.read_bytes()
+    if len(data) != size:
+        raise ValueError(f"{path} must contain exactly {size} bytes")
+    return data
+
+
+def monitor_image(path, expanded):
+    monitor = path.read_bytes() if path else diagnostic()
+    if len(monitor) == 2048 and monitor[:1024] in (bytes(1024), b"\xff" * 1024):
+        monitor = monitor[1024:]
+    if len(monitor) != 1024 and not (expanded and len(monitor) == 2048):
+        raise ValueError("TANBUG requires a 1 KiB image or a compatible 2 KiB EPROM dump")
+    base = 0x10000 - len(monitor)
+    if int.from_bytes(monitor[-4:-2], "little") < base:
+        raise ValueError(f"TANBUG reset vector must point into ${base:04X}–$FFFF")
+    return monitor * 2 if expanded and len(monitor) == 1024 else monitor
+
+
+def expanded_image(args, monitor):
+    space = bytearray(b"\xff" * 0x4000)
+    if args.basic:
+        space[:0x2800] = read_image(args.basic, 0x2800)
+    elif args.basic_parts:
+        for path, start, size in zip(args.basic_parts, (0, 0x1000, 0x2000), (4096, 4096, 2048)):
+            space[start:start + size] = read_image(path, size)
+    if args.xbug:
+        space[0x3000:0x3800] = read_image(args.xbug, 2048)
+    space[0x3800:] = monitor
+    return space
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=Path("build"))
     parser.add_argument("--tanbug", type=Path, help="Local standalone ROM or a 2716 EPROM dump")
+    parser.add_argument("--expanded", action="store_true", help="Emit the TANEX $C000–$FFFF window")
+    basic = parser.add_mutually_exclusive_group()
+    basic.add_argument("--basic", type=Path, help="Combined 10 KiB BASIC image")
+    basic.add_argument("--basic-parts", nargs=3, type=Path, metavar=("J2", "H2", "D3"))
+    parser.add_argument("--xbug", type=Path, help="Optional 2 KiB XBUG at $F000")
     args = parser.parse_args()
-    monitor = args.tanbug.read_bytes() if args.tanbug else diagnostic()
-    if args.tanbug:
-        if len(monitor) == 2048 and monitor[:1024] in (bytes(1024), b"\xff" * 1024):
-            monitor = monitor[1024:]
-        if len(monitor) != 1024:
-            parser.error("TANBUG requires a 1 KiB image or a 2 KiB 2716 dump with a blank lower half")
-        if int.from_bytes(monitor[1020:1022], "little") < 0xFC00:
-            parser.error("Standalone TANBUG reset vector must point into $FC00–$FFFF")
+    if args.expanded and not args.tanbug:
+        parser.error("Expanded builds require --tanbug")
+    if not args.expanded and (args.basic or args.basic_parts or args.xbug):
+        parser.error("BASIC and XBUG require --expanded")
+    try:
+        monitor = monitor_image(args.tanbug, args.expanded)
+        if args.expanded:
+            monitor = expanded_image(args, monitor)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     args.out.mkdir(parents=True, exist_ok=True)
     write_hex(args.out / "monitor.hex", monitor)
     write_hex(args.out / "font.hex", font())

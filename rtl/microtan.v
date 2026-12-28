@@ -1,5 +1,9 @@
 module microtan #(
-    parameter ROM_FILE = "build/monitor.hex"
+    parameter ROM_FILE = "build/monitor.hex",
+    // Zero selects the original standalone links. Expanded memory ends at
+    // $1FFF (TANEX) or $BBFF (TANEX plus TANRAM).
+    parameter [15:0] RAM_LIMIT = 16'h0000,
+    parameter integer CLOCKS_PER_CPU_CYCLE = 36
 ) (
     input wire clk,
     input wire reset,
@@ -11,8 +15,9 @@ module microtan #(
     input wire [6:0] key_ascii,
     output wire key_ready
 );
-    reg [5:0] divider;
-    assign cpu_cycle = divider == 6'd35;
+    localparam DIVIDER_BITS = CLOCKS_PER_CPU_CYCLE > 1 ? $clog2(CLOCKS_PER_CPU_CYCLE) : 1;
+    reg [DIVIDER_BITS-1:0] divider;
+    assign cpu_cycle = divider == CLOCKS_PER_CPU_CYCLE - 1;
 
     always @(posedge clk) begin
         if (reset || cpu_cycle)
@@ -26,11 +31,24 @@ module microtan #(
     wire write_enable;
     reg reset_vector_read;
     reg [7:0] ram_data, video_data, rom_data, io_data;
-    reg [1:0] read_source;
-    localparam RAM = 2'd0, VIDEO = 2'd1, IO = 2'd2, ROM = 2'd3;
-    wire [1:0] source = !address[15] ? (address[9] ? VIDEO : RAM) :
-                        address[14] ? ROM : IO;
-    wire io_write = cpu_cycle && !reset && reset_vector_read && write_enable && source == IO;
+    reg [2:0] read_source;
+    localparam EXPANDED = RAM_LIMIT != 0;
+    localparam RAM_SIZE = EXPANDED ? RAM_LIMIT : 512;
+    localparam ROM_SIZE = EXPANDED ? 16384 : 1024;
+    localparam RAM = 3'd0, VIDEO = 3'd1, IO = 3'd2, ROM = 3'd3, UNMAPPED = 3'd4;
+    wire ram_selected = EXPANDED ? address < RAM_LIMIT : !address[15];
+    wire video_selected = address[9] && (!EXPANDED || address < 16'h0400);
+    wire rom_selected = address[15:14] == 2'b11;
+    wire io_selected = EXPANDED ? address[15:10] == 6'h2f : address[15:14] == 2'b10;
+    wire [2:0] source = rom_selected ? ROM : io_selected ? IO :
+                        ram_selected ? (video_selected ? VIDEO : RAM) : UNMAPPED;
+    wire bus_write = write_enable && reset_vector_read;
+    wire keyboard_selected = source == IO && (!EXPANDED || address[9:4] == 6'h3f);
+    wire io_write = cpu_cycle && !reset && bus_write && keyboard_selected;
+    wire via1_selected = EXPANDED && address[15:4] == 12'hbfc;
+    wire via2_selected = EXPANDED && address[15:4] == 12'hbfe;
+    wire [7:0] via1_data, via2_data;
+    wire via1_irq, via2_irq;
     reg [6:0] key_latch;
     reg key_pending;
     wire key_ack = io_write && address[1:0] == 2'd0;
@@ -61,23 +79,46 @@ module microtan #(
     end
     wire [7:0] read_data = read_source == ROM ? rom_data :
                            read_source == VIDEO ? video_data :
-                           read_source == RAM ? ram_data : io_data;
+                           read_source == RAM ? ram_data :
+                           read_source == IO ? io_data : 8'hff;
 
     cpu processor (
         .clk(clk), .reset(reset), .RDY(cpu_cycle), .AB(address),
         .DI(read_data), .DO(write_data), .WE(write_enable),
-        .IRQ(key_pending), .NMI(nmi)
+        .IRQ(key_pending || via1_irq || via2_irq), .NMI(nmi)
     );
 
-    reg [7:0] ram [0:511];
+    generate
+        if (EXPANDED) begin : tanex
+            tanex_via via1 (
+                .clk(clk), .reset(reset), .cycle(cpu_cycle), .select(via1_selected),
+                .write(bus_write), .rs(address[3:0]), .data_in(write_data),
+                .data_out(via1_data), .irq(via1_irq)
+            );
+            tanex_via via2 (
+                .clk(clk), .reset(reset), .cycle(cpu_cycle), .select(via2_selected),
+                .write(bus_write), .rs(address[3:0]), .data_in(write_data),
+                .data_out(via2_data), .irq(via2_irq)
+            );
+        end else begin : no_tanex
+            assign via1_data = 8'hff;
+            assign via2_data = 8'hff;
+            assign via1_irq = 1'b0;
+            assign via2_irq = 1'b0;
+        end
+    endgenerate
+
+    reg [7:0] ram [0:RAM_SIZE-1];
     reg [7:0] video_ram [0:511];
-    reg [7:0] monitor [0:1023];
+    reg [7:0] monitor [0:ROM_SIZE-1];
+    wire [$clog2(RAM_SIZE)-1:0] ram_address = address[$clog2(RAM_SIZE)-1:0];
+    wire [$clog2(ROM_SIZE)-1:0] rom_address = address[$clog2(ROM_SIZE)-1:0];
     integer index;
     initial begin
-        for (index = 0; index < 512; index = index + 1) begin
+        for (index = 0; index < 512; index = index + 1)
             ram[index] = 0;
+        for (index = 0; index < 512; index = index + 1)
             video_ram[index] = 8'h20;
-        end
         $readmemh(ROM_FILE, monitor);
     end
 
@@ -94,19 +135,21 @@ module microtan #(
             if (source == RAM) begin
                 // The core reaches the reset vector through its BRK sequence.
                 // Suppress those stack writes to match NMOS reset bus behavior.
-                if (write_enable && reset_vector_read)
-                    ram[address[8:0]] <= write_data;
-                ram_data <= ram[address[8:0]];
+                if (bus_write)
+                    ram[ram_address] <= write_data;
+                ram_data <= ram[ram_address];
             end
             if (source == VIDEO) begin
-                if (write_enable && reset_vector_read)
+                if (bus_write)
                     video_ram[address[8:0]] <= write_data;
                 video_data <= video_ram[address[8:0]];
             end
             if (source == ROM)
-                rom_data <= monitor[address[9:0]];
+                rom_data <= monitor[rom_address];
             if (source == IO)
-                io_data <= address[1:0] == 2'd3 ? {key_pending, key_latch} : 8'hff;
+                io_data <= via1_selected ? via1_data : via2_selected ? via2_data :
+                           keyboard_selected && address[1:0] == 2'd3 ?
+                           {key_pending, key_latch} : 8'hff;
         end
     end
 

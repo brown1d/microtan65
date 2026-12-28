@@ -60,6 +60,32 @@ The US key map sends uppercase letters, shifted punctuation, and Control+A throu
 
 The bench keyboard listed ROM bytes with `LFC00,1`, entered `A9 5A 00` at `$0100`, and ran the program with `G100`. TANBUG reported the accumulator as `5A`. Keyboard input returned after an unplug/replug without a Dock reset. The Icarus tests also passed TANBUG's `S`, `G` and `P` single-step sequence. Place and route met the 27 MHz system, 25.2 MHz pixel and 60 MHz USB clock constraints.
 
+## Phase 3 — TANEX, TANRAM and BASIC
+
+The expanded profiles use the TANEX address decode. The 1 KiB standalone builds retain their original mirroring and remain available through `make phase1` and `make phase2`.
+
+| Profile | RAM window | BASIC free bytes after cold start |
+| --- | --- | ---: |
+| TANEX | `$0000–$1FFF` (8 KiB) | 7,167 |
+| TANEX + TANRAM | `$0000–$BBFF` (47 KiB) | 47,103 |
+
+Both profiles include the 512-byte screen RAM at `$0200–$03FF`. BASIC J2, H2 and D3 map to `$C000–$CFFF`, `$D000–$DFFF` and `$E000–$E7FF`. The 2 KiB D3 dump leaves `$E800–$EFFF` empty. The optional XBUG window is `$F000–$F7FF`, and TANBUG occupies `$F800–$FFFF`. The build mirrors a standalone 1 KiB TANBUG within that final window. The TANRAM range ends before the `$BC00–$BFFF` I/O window. A future disk profile can give its TANDOS ROM and work RAM precedence over the overlapping TANRAM addresses. [TANEX manual](https://www.geoff.org.uk/microtan/documentation/manuals/tanex/) · [Microtan firmware socket map](https://www.microtan.ukpc.net/pageFirmware.html)
+
+Build the two images and run the regression with the local ROMs.
+
+```sh
+make phase3 tanram sim-basic \
+  ROM=roms/TANBUGv1_2716.BIN \
+  BASIC_J2=roms/BASIC_J2.BIN BASIC_H2=roms/BASIC_H2.BIN BASIC_D3=roms/BASIC_D3.BIN
+make program BITSTREAM=build/tanram.fs
+```
+
+A combined 10 KiB BASIC image can be supplied as `BASIC=/path/to/basic.bin`. Add `XBUG=/path/to/xbug.bin` to map a local 2 KiB XBUG ROM. The bench images use TANBUG v1 and the three supplied BASIC ROMs.
+
+At TANBUG, enter `GE2ED` and accept the defaults for memory size and terminal width. On the TANRAM image BASIC scans more memory before displaying the second prompt. Enter `10 PRINT 2+3`, then use `LIST` and `RUN`. Both profiles ran the program and printed `5` on the Dock. Simulation confirmed the free-memory counts, repeated runs and the RAM, ROM and VIA boundaries. [Microtan BASIC user manual](https://bbproj.org/files/computer/machine-microtan-65/m65-basic-manual.pdf#page=5)
+
+The VIA models at `$BFC0–$BFCF` and `$BFE0–$BFEF` cover port and direction registers, interval timers and their IRQs. External pin handshakes, shift transfers and cassette behavior are still pending.
+
 ## Third-party RTL
 
 The vendored [Arlet Ottens NMOS 6502 RTL](https://github.com/Arlet/verilog-6502) retains its original license notices. The module name `ALU` was changed to `arlet_alu` to avoid a collision with Gowin's hard ALU primitive. The upstream Git blobs are `ed8da62316dc16022e11a85da780e4dd8cb1c333` for `cpu.v` and `8d05fc03b0f982a556e5fb8eb9b22d0b8de1ee5a` for `ALU.v`.
