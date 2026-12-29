@@ -21,7 +21,7 @@ MEDIA := $(BOARD)/media_spi.v $(BOARD)/media_probe.v $(BOARD)/media_rpc.v $(BOAR
 PART := GW2A-LV18PG256C8/I7
 FAMILY := GW2A-18
 
-.PHONY: all images sim sim-tanbug sim-basic sim-media bitstreams blink pattern phase1 phase2 phase3 phase4 phase4-tang phase4-teensy phase5 phase5-tang phase5-teensy sim-tandos program tanbug tanex tanram
+.PHONY: all images sim sim-tanbug sim-basic sim-media bitstreams blink pattern phase1 phase2 phase3 phase4 phase4-tang phase4-teensy phase5 phase5-tang phase5-teensy teensy-sram-loader sim-tandos program tanbug tanex tanram
 all: sim
 
 images:
@@ -166,3 +166,8 @@ sim-tandos: build/tandos_tb.vvp
 
 build/tandos_tb.vvp: $(SYSTEM) $(BOARD)/sector_spi.v sim/tandos_tb.sv | build
 	$(IVERILOG) -g2012 -s tandos_tb -o $@ $^
+
+teensy-sram-loader:
+	$(ARDUINO_CLI) --config-file "$(TEENSY_CONFIG)" compile --fqbn teensy:avr:teensy41 \
+		--build-property "build.flags.defs=-D__IMXRT1062__ -DTEENSYDUINO=160 -DTEENSY_SRAM_LOADER" \
+		--build-path build/teensy-sram-loader firmware/phase4_media

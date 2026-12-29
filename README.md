@@ -153,6 +153,23 @@ make sim-tandos ROM=roms/TANBUGv31.BIN TANDOS=roms/TANDOSv1_0.BIN \
   XBUG=roms/XBUG5_3.INT DISK=/path/to/tandos_master.img
 ```
 
+## Loading Phase 5 from the Teensy into FPGA SRAM
+
+The optional Teensy SRAM-loader build keeps the SD media service and adds a USB-host driver for the Dock's onboard JTAG debugger. The Teensy reads `/PHASE5.FS` directly from its built-in microSD slot and programs configuration SRAM. Its ordinary USB connection can carry a load command and status messages. The existing J6 SPI link continues to serve tapes and disks.
+
+1. Build with `make teensy-sram-loader` and install `build/teensy-sram-loader/phase4_media.ino.hex` on the Teensy. Copy the known working `build/phase5.fs` to `PHASE5.FS` in the root of its SD card.
+2. Connect an adapter to the Teensy 4.1 USB-host header. Move the Dock's USB-JTAG cable from the computer to this adapter, and keep the Teensy's regular USB cable connected to the computer for the serial console. The Dock's HDMI and existing J6 wiring can stay connected. [PJRC USB-host adapter](https://www.pjrc.com/store/cable_usb_host_t36.html) · [Sipeed Dock documentation](https://wiki.sipeed.com/primer20k)
+3. Probe the chain, then request the SRAM load.
+
+```sh
+python3 scripts/media_report.py fpga /dev/cu.usbmodemYOUR_PORT
+python3 scripts/media_report.py fpga /dev/cu.usbmodemYOUR_PORT --load --timeout 90
+```
+
+The probe should report GW2A-18 ID `0000081B`. A completed load reports `FPGA SRAM DONE` and the FPGA user code. The verified Phase 5 image has user code `0000F43C` and boots to TANBUG's `0>` prompt. A power cycle restores the flash boot image. This loader accepts uncompressed Gowin `.fs` files built for the GW2A-18 and uses the fixed SD filename `PHASE5.FS` for this proof. [Gowin SRAM programming reference](https://github.com/trabucayre/openFPGALoader/blob/v1.2.0/src/gowin.cpp)
+
+On the bench, the Dock USB-JTAG cable was connected to the Teensy host port and absent from the Mac. The Teensy decoded 907,418 configuration bytes from microSD, reported `STATUS=00006020 USERCODE=0000F43C`, and TANBUG appeared over HDMI.
+
 ## Third-party RTL
 
 The vendored [Arlet Ottens NMOS 6502 RTL](https://github.com/Arlet/verilog-6502) retains its original license notices. The module name `ALU` was changed to `arlet_alu` to avoid a collision with Gowin's hard ALU primitive. The core also accepts a TANDOS set-overflow pulse and initializes X for TANBUG 3.1's power-on delay. The upstream Git blobs are `ed8da62316dc16022e11a85da780e4dd8cb1c333` for `cpu.v` and `8d05fc03b0f982a556e5fb8eb9b22d0b8de1ee5a` for `ALU.v`.

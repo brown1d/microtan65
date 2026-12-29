@@ -1,4 +1,4 @@
-"""Control Teensy cassette playback and read SD or Tang serial reports."""
+"""Control Teensy media and read FPGA configuration reports."""
 import argparse
 import os
 import select
@@ -7,7 +7,7 @@ import time
 import tty
 
 
-def read_report(port, kind, timeout, samples, wave, play, image, writable, eject):
+def read_report(port, kind, timeout, samples, wave, play, image, writable, eject, load):
     fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
     old = termios.tcgetattr(fd)
     try:
@@ -17,13 +17,15 @@ def read_report(port, kind, timeout, samples, wave, play, image, writable, eject
         attributes[2] |= termios.CLOCAL | termios.CREAD
         termios.tcsetattr(fd, termios.TCSANOW, attributes)
         termios.tcflush(fd, termios.TCIFLUSH)
-        if kind in ("teensy", "tape", "disk"):
+        if kind in ("teensy", "tape", "disk", "fpga"):
             # Opening USB CDC establishes the serial session for the sketch.
             time.sleep(0.2)
             if kind == "teensy":
                 command = b"l"
             elif kind == "tape":
                 command = b"a" if play else f"m {wave}\n".encode()
+            elif kind == "fpga":
+                command = b"g" if load else b"v"
             elif eject:
                 command = b"j"
             else:
@@ -68,6 +70,13 @@ def read_report(port, kind, timeout, samples, wave, play, image, writable, eject
                     if line.startswith(("DISK MOUNTED", "DISK EJECTED", "DISK ERROR")):
                         print(line, flush=True)
                         return not line.startswith("DISK ERROR")
+                elif kind == "fpga":
+                    if line.startswith("FPGA "):
+                        print(line, flush=True)
+                        if line.startswith("FPGA ERROR"):
+                            return False
+                        if line.startswith(("FPGA ID=", "FPGA SRAM DONE")):
+                            return True
                 elif len(line) == 11 and line[:3] in ("SD ", "ER "):
                     try:
                         word = bytes.fromhex(line[3:])
@@ -90,7 +99,7 @@ def read_report(port, kind, timeout, samples, wave, play, image, writable, eject
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("teensy", "tang", "tape", "deck", "disk"))
+    parser.add_argument("kind", choices=("teensy", "tang", "tape", "deck", "disk", "fpga"))
     parser.add_argument("port")
     parser.add_argument("--timeout", type=float, default=8)
     parser.add_argument("--samples", type=int, default=1, help="Number of valid Tang reports to capture")
@@ -101,6 +110,7 @@ def main():
     disk.add_argument("--image", help="Raw disk path on the Teensy SD card")
     disk.add_argument("--eject", action="store_true", help="Eject disk 0")
     parser.add_argument("--writable", action="store_true", help="Explicitly allow writes to the mounted image")
+    parser.add_argument("--load", action="store_true", help="Load /PHASE5.FS into FPGA SRAM")
     args = parser.parse_args()
     if args.samples < 1 or args.timeout <= 0:
         parser.error("samples and timeout must be positive")
@@ -114,8 +124,10 @@ def main():
         parser.error("--writable requires --image")
     if args.image and any(c in args.image for c in "\r\n"):
         parser.error("Disk path must be one line")
+    if args.load and args.kind != "fpga":
+        parser.error("--load requires fpga")
     if not read_report(args.port, args.kind, args.timeout, args.samples, args.wave, args.play,
-                       args.image, args.writable, args.eject):
+                       args.image, args.writable, args.eject, args.load):
         parser.exit(1, "No complete report received before timeout\n")
 
 

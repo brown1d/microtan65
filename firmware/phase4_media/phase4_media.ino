@@ -2,6 +2,11 @@
 #include <SD.h>
 #include "cassette_wav.h"
 #include "disk_image.h"
+#ifdef TEENSY_SRAM_LOADER
+#include "dock_jtag_usb.h"
+#include "gowin_fs.h"
+#include "gowin_jtag.h"
+#endif
 
 namespace {
 
@@ -31,6 +36,47 @@ uint16_t tapeWords = 0;
 bool tapePending = false;
 bool tapeReserved = false;
 DiskImage disk;
+#ifdef TEENSY_SRAM_LOADER
+DockJtagUsb dockJtag;
+GowinJtag<DockJtagUsb> sramLoader(dockJtag);
+
+void reportFpga(bool load) {
+    if (!dockJtag) {
+        Serial.println("FPGA ERROR Dock USB-JTAG is not connected to the Teensy host port");
+        return;
+    }
+    uint32_t status = 0, idcode = 0, usercode = 0;
+    if (!load) {
+        if (dockJtag.initialize() && sramLoader.probe(idcode, status))
+            Serial.printf("FPGA ID=%08lX STATUS=%08lX\n", idcode, status);
+        else
+            Serial.println("FPGA ERROR cannot start USB-JTAG or probe the FPGA");
+        return;
+    }
+
+    File image = SD.open("/PHASE5.FS", FILE_READ);
+    if (!image || image.isDirectory()) {
+        Serial.println("FPGA ERROR cannot open /PHASE5.FS");
+        return;
+    }
+    GowinFs<File> bitstream(image);
+    if (!bitstream.inspect()) {
+        Serial.println("FPGA ERROR invalid or unsupported GW2A-18 bitstream");
+        return;
+    }
+    Serial.printf("FPGA FILE /PHASE5.FS bytes=%lu checksum=%04X\n",
+                  bitstream.size, bitstream.checksum);
+    if (!dockJtag.initialize()) {
+        Serial.println("FPGA ERROR cannot start Dock USB-JTAG");
+        return;
+    }
+    const char *error = sramLoader.load(bitstream, status, usercode);
+    if (error)
+        Serial.printf("FPGA ERROR %s STATUS=%08lX\n", error, status);
+    else
+        Serial.printf("FPGA SRAM DONE STATUS=%08lX USERCODE=%08lX\n", status, usercode);
+}
+#endif
 
 void selectTape(const char *path) {
     if (tapeReserved || tapePending) {
@@ -218,9 +264,15 @@ void setup() {
     sdMounted = SD.begin(BUILTIN_SDCARD);
     inventory(false);
     beginSpi();
+#ifdef TEENSY_SRAM_LOADER
+    dockJtag.begin();
+#endif
 }
 
 void loop() {
+#ifdef TEENSY_SRAM_LOADER
+    USBHost::Task();
+#endif
     serviceSpi();
     if (tapeReserved && tapeAge > 2000)
         tapeReserved = false;
@@ -258,6 +310,14 @@ void loop() {
             return;
         }
         switch (key) {
+#ifdef TEENSY_SRAM_LOADER
+            case 'v': case 'V':
+                reportFpga(false);
+                break;
+            case 'g': case 'G':
+                reportFpga(true);
+                break;
+#endif
             case 'l': case 'L':
                 inventory(true);
                 break;
