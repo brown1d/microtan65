@@ -6,7 +6,7 @@ module sector_spi #(parameter POLL_CYCLES = 2_700_000) (
     input wire [11:0] lba,
     output wire available,
     output reg done, success,
-    output reg [15:0] geometry,
+    output reg [15:0] geometry, geometry1,
     output reg [7:0] buffer_address,
     output reg [7:0] buffer_data,
     output wire buffer_write,
@@ -22,7 +22,7 @@ module sector_spi #(parameter POLL_CYCLES = 2_700_000) (
     reg [11:0] block_number;
     reg [6:0] word_index;
     reg [15:0] word_data;
-    reg waiting, store_low, buffer_settle;
+    reg waiting, store_low, buffer_settle, info_drive;
     reg [21:0] poll_timer;
     assign available = state == IDLE;
     assign request = !buffer_settle && !waiting && state != IDLE && state != STORE_WORD;
@@ -33,7 +33,7 @@ module sector_spi #(parameter POLL_CYCLES = 2_700_000) (
         argument = 0;
         buffer_data = store_low ? word_data[7:0] : word_data[15:8];
         case (state)
-            INFO: command = 8'h38;
+            INFO: command = info_drive ? 8'h39 : 8'h38;
             OPEN_READ: begin
                 command = {4'h2, block_number[11:8]};
                 argument = block_number[7:0];
@@ -66,6 +66,8 @@ module sector_spi #(parameter POLL_CYCLES = 2_700_000) (
             buffer_settle <= 0;
             poll_timer <= 0;
             geometry <= 0;
+            geometry1 <= 0;
+            info_drive <= 0;
             buffer_address <= 0;
             done <= 0;
             success <= 0;
@@ -89,8 +91,13 @@ module sector_spi #(parameter POLL_CYCLES = 2_700_000) (
             if (reply_valid && waiting) begin
                 waiting <= 0;
                 if (state == INFO) begin
-                    geometry <= reply_ok ? reply : 16'b0;
-                    state <= IDLE;
+                    if (info_drive) begin
+                        geometry1 <= reply_ok ? reply : 16'b0;
+                        state <= IDLE;
+                    end else begin
+                        geometry <= reply_ok ? reply : 16'b0;
+                    end
+                    info_drive <= !info_drive;
                 end else if (!reply_ok) begin
                     done <= 1;
                     success <= 0;

@@ -5,7 +5,7 @@ module dock_media (
     input wire disk_start, disk_write,
     input wire [11:0] disk_lba,
     output wire disk_available, disk_done, disk_success,
-    output wire [15:0] disk_geometry,
+    output wire [15:0] disk_geometry, disk_geometry1,
     output wire [7:0] buffer_address, buffer_data,
     output wire buffer_write,
     input wire [7:0] buffer_read
@@ -42,7 +42,7 @@ module dock_media (
     sector_spi sectors (
         .clk(clk), .reset(reset), .start(disk_start), .write_sector(disk_write),
         .lba(disk_lba), .available(disk_available), .done(disk_done),
-        .success(disk_success), .geometry(disk_geometry), .buffer_address(buffer_address),
+        .success(disk_success), .geometry(disk_geometry), .geometry1(disk_geometry1), .buffer_address(buffer_address),
         .buffer_data(buffer_data), .buffer_write(buffer_write), .buffer_read(buffer_read),
         .request(disk_request), .request_ready(rpc_ready && grant_disk),
         .reply_valid(reply_valid && disk_owner), .reply_ok(reply_ok),

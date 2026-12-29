@@ -1,5 +1,5 @@
 // Convert HID boot keyboard key-down events to the Microtan ASCII keyboard.
-module hid_ascii (
+module hid_ascii #(parameter MENU_KEYS = 0) (
     input wire clk, reset,
     input wire connected, report,
     input wire [7:0] modifiers,
@@ -52,6 +52,8 @@ module hid_ascii (
                 8'h36: translate = shifted ? "<" : ",";
                 8'h37: translate = shifted ? ">" : ".";
                 8'h38: translate = shifted ? "?" : "/";
+                8'h51: translate = MENU_KEYS ? 7'h0e : 7'h00; // Down
+                8'h52: translate = MENU_KEYS ? 7'h10 : 7'h00; // Up
                 8'h4c: translate = 7'h7f; // Delete
                 8'h58: translate = 7'h0a; // Keypad Enter, Microtan linefeed
                 default: translate = 0;

@@ -139,11 +139,20 @@ python3 scripts/media_report.py disk /dev/cu.usbmodemYOUR_PORT --image /TANDOS.I
 
 Load `build/phase5-teensy/phase4_media.ino.hex` onto the Teensy with the same loader as Phase 4. On the HDMI display, wait for TANBUG's `0>` prompt, type `DIR`, and press Enter. The master lists `V1DRV0` and utilities including `DSAVE`, `DZAP`, and `DBASIC`. Enter `DLOAD DZAP` to load and start the sector editor. Mounts default to read-only. Select the image again after a Teensy reset. The Tang bitstream is loaded into SRAM. Run the programming command again if the Dock returns to its startup color bars. [TANDOS testing procedure](https://www.microtan.ukpc.net/Microtan-R/TANDOSManual.pdf#page=8)
 
-Use `--image /SCRATCH.IMG --writable` to enable writes to a disposable copy. To test a save, enter `DSAVE P5TEST.BIN`, then `0800` at START and `0807` at END. TANBUG returns to `0>`. Use `--eject` to close the image, mount the scratch copy read-only, and enter `DLOAD P5TEST.BIN` to reload the saved range. Drive `0:` supports raw single-sided images with 35, 40, or 80 tracks, 9 or 10 sectors per track, and 256 bytes per sector. Images start at track 0, sector 1 and store each track's sectors consecutively. Track formatting and direct HFE mounting are outside this profile.
+Use `--drive 1 --image /SCRATCH.IMG --writable` to mount a writable copy as `1:` while leaving the system disk on `0:`. In TANBUG, `DIR 1:` lists the scratch disk. In DBASIC, `DSAVE "1:DEMO"` writes a BASIC program to that disk and `DLOAD "1:DEMO"` loads it. Use `--drive 1 --eject` to eject it. Both drives support raw single-sided images with 35, 40, or 80 tracks, 9 or 10 sectors per track, and 256 bytes per sector. Images start at track 0, sector 1 and store each track's sectors consecutively. Track formatting and direct HFE mounting are outside this profile.
 
-The shared link uses the Phase 4 frame format. `20–2F` stage a sector read by logical block number and `30` reads a staged 16-bit word by index. `40–4F` begin a sector write, `35` appends one byte, and `36` commits and syncs a full 256-byte sector. `38` reports geometry with writable in bit 15, tracks in bits 14–8, and sectors per track in bits 3–0. The logical block number uses the command's low nibble and the argument byte.
+The shared link uses the Phase 4 frame format. `20–27` stage a sector read and `30` reads a staged 16-bit word by index. `40–47` begin a sector write, `35` appends one byte, and `36` commits and syncs a full 256-byte sector. Bit 2 of the open command selects drive `1:`. The command's low two bits and the argument byte carry the logical block number. Commands `38` and `39` report geometry for drives `0:` and `1:` respectively, with writable in bit 15, tracks in bits 14–8, and sectors per track in bits 3–0.
 
 On the bench, the master listed its directory and launched DZAP. The scratch image retained `P5TEST.BIN` across eject, read-only remount, and reload.
+
+The archived master’s `DBASIC` program expects an additive checksum of `$26` over `$C000–$EFFF`. The documented Phase 5 BASIC ROMs with an empty E2 socket produce `$DD`. `scripts/dbasic_image.py` validates the original master and the exact Phase 5 ROM window, then makes a separate disk copy with the expected checksum updated. The original disk and ROM files are preserved.
+
+```sh
+python3 scripts/dbasic_image.py /path/to/tandos_master.img build/phase5/monitor.hex build/phase5/DBASIC.IMG
+python3 scripts/media_report.py disk /dev/cu.usbmodemYOUR_PORT --image /DBASIC.IMG
+```
+
+Copy `DBASIC.IMG` to the SD card root before mounting. At `0>`, enter `DBASIC`, then press Enter at `MEMORY SIZE?` and `TERMINAL WIDTH?`. The master’s system definition sets the default BASIC memory size. [TANDOS DBASIC manual](https://www.microtan.ukpc.net/Microtan-R/TANDOSManual.pdf#page=12)
 
 Run the original-ROM regression with the full Phase 5 firmware set.
 
@@ -152,6 +161,25 @@ make sim-tandos ROM=roms/TANBUGv31.BIN TANDOS=roms/TANDOSv1_0.BIN \
   BASIC_J2=roms/BASIC_J2.BIN BASIC_H2=roms/BASIC_H2.BIN BASIC_D3=roms/BASIC_D3.BIN \
   XBUG=roms/XBUG5_3.INT DISK=/path/to/tandos_master.img
 ```
+
+## Dock power-on menu
+
+The Dock menu lists up to 64 `.FS` files from the root of the Teensy's microSD card in alphabetical order. Use the Up and Down arrows to move, Enter to load the selected core, and R to rescan the card. The Union Jack is in the upper-right corner and the blue police telephone box is in the lower-right corner. The selected core runs in FPGA SRAM. Press the Dock's reconfigure button or power-cycle the Dock to return to the menu.
+
+If the menu stays at `WAITING FOR TEENSY`, check the J6 media link. The Teensy serial console accepts `P` for SPI counters and `Q` for a 1.4-second input measurement. Clock and data activity with no `PCS` pulses points to the chip-select connection from Dock J6 pin 8 (A14) to Teensy pin 10. The menu retries while the link is unavailable.
+
+Build the FPGA menu with `make boot-menu` and the Teensy firmware with `make teensy-sram-loader`. Install the Teensy firmware and keep the Phase 5 J6 wiring. For normal menu use, connect the Dock's USB-JTAG port to the Teensy USB-host adapter. The computer is optional after both boards have been programmed.
+
+With USB-JTAG connected to the Mac and the OSS CAD Suite loaded, test the image in SRAM and then write it to the Dock's external flash:
+
+```sh
+make program BITSTREAM=build/boot-menu.fs
+openFPGALoader -b tangprimer20k --freq 1000000 --write-flash --verify build/boot-menu.fs
+```
+
+On this Dock, the bundled programmer reported FTDI timeouts during the flash write. The local recovery build at `build/boot-flash-tool/bin/openFPGALoader` completed the same command using a 2 MHz flash clock and 128-byte pages, then verified the image by read-back. The pre-update boot region is saved in `build/dock-original-boot.bin`.
+
+Use uncompressed, board-compatible GW2A-18 bitstreams. Invalid images stay in the menu and show an error. If a JTAG programming failure occurs after the transfer starts and the bridge still responds, the Teensy requests a reload from boot flash. [Sipeed flash programming guide](https://wiki.sipeed.com/hardware/en/tang/common-doc/flash-in-linux) · [College of Arms Union Flag artwork specification](https://www.college-of-arms.gov.uk/images/downloads/Union_Flag_2-1_guide_v3.pdf)
 
 ## Loading Phase 5 from the Teensy into FPGA SRAM
 

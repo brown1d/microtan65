@@ -7,7 +7,7 @@ import time
 import tty
 
 
-def read_report(port, kind, timeout, samples, wave, play, image, writable, eject, load):
+def read_report(port, kind, timeout, samples, wave, play, image, writable, eject, drive, load, reboot):
     fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
     old = termios.tcgetattr(fd)
     try:
@@ -25,12 +25,13 @@ def read_report(port, kind, timeout, samples, wave, play, image, writable, eject
             elif kind == "tape":
                 command = b"a" if play else f"m {wave}\n".encode()
             elif kind == "fpga":
-                command = b"g" if load else b"v"
+                command = b"b" if reboot else b"g" if load else b"v"
             elif eject:
-                command = b"j"
+                command = b"k" if drive else b"j"
             else:
                 operation = "w" if writable else "i"
-                command = f"{operation} {image}\n".encode()
+                path = f"1:{image}" if drive else image
+                command = f"{operation} {path}\n".encode()
             os.write(fd, command)
         deadline = time.monotonic() + timeout
         pending = b""
@@ -75,7 +76,7 @@ def read_report(port, kind, timeout, samples, wave, play, image, writable, eject
                         print(line, flush=True)
                         if line.startswith("FPGA ERROR"):
                             return False
-                        if line.startswith(("FPGA ID=", "FPGA SRAM DONE")):
+                        if line.startswith(("FPGA ID=", "FPGA SRAM DONE", "FPGA BOOT FLASH")):
                             return True
                 elif len(line) == 11 and line[:3] in ("SD ", "ER "):
                     try:
@@ -109,8 +110,11 @@ def main():
     disk = parser.add_mutually_exclusive_group()
     disk.add_argument("--image", help="Raw disk path on the Teensy SD card")
     disk.add_argument("--eject", action="store_true", help="Eject disk 0")
+    parser.add_argument("--drive", type=int, choices=(0, 1), default=0, help="TANDOS drive number")
     parser.add_argument("--writable", action="store_true", help="Explicitly allow writes to the mounted image")
-    parser.add_argument("--load", action="store_true", help="Load /PHASE5.FS into FPGA SRAM")
+    fpga = parser.add_mutually_exclusive_group()
+    fpga.add_argument("--load", action="store_true", help="Load /PHASE5.FS into FPGA SRAM")
+    fpga.add_argument("--reboot", action="store_true", help="Reload the Dock from its boot flash")
     args = parser.parse_args()
     if args.samples < 1 or args.timeout <= 0:
         parser.error("samples and timeout must be positive")
@@ -120,14 +124,16 @@ def main():
         parser.error("WAV path must be one line")
     if (args.kind == "disk") != bool(args.image or args.eject):
         parser.error("disk requires --image or --eject")
+    if args.drive and args.kind != "disk":
+        parser.error("--drive requires disk")
     if args.writable and not args.image:
         parser.error("--writable requires --image")
     if args.image and any(c in args.image for c in "\r\n"):
         parser.error("Disk path must be one line")
-    if args.load and args.kind != "fpga":
-        parser.error("--load requires fpga")
+    if (args.load or args.reboot) and args.kind != "fpga":
+        parser.error("--load and --reboot require fpga")
     if not read_report(args.port, args.kind, args.timeout, args.samples, args.wave, args.play,
-                       args.image, args.writable, args.eject, args.load):
+                       args.image, args.writable, args.eject, args.drive, args.load, args.reboot):
         parser.exit(1, "No complete report received before timeout\n")
 
 

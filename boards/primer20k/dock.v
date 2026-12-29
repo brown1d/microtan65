@@ -6,6 +6,7 @@ module dock #(
     parameter MEDIA_PROBE = 0,
     parameter CASSETTE = 0,
     parameter TANDOS = 0,
+    parameter BOOT_MENU = 0,
     parameter TANDOS_ROM_FILE = "build/phase5/tandos.hex"
 ) (
     input wire clk_27mhz,
@@ -69,7 +70,7 @@ module dock #(
     wire [6:0] key_ascii;
     wire disk_start, disk_write, disk_available, disk_done, disk_success, disk_buffer_write;
     wire [11:0] disk_lba;
-    wire [15:0] disk_geometry;
+    wire [15:0] disk_geometry, disk_geometry1;
     wire [7:0] disk_buffer_address, disk_buffer_data, disk_buffer_read;
     assign usb_connected_n = !keyboard_connected;
     generate
@@ -79,28 +80,28 @@ module dock #(
                 .cs_n(media_cs_n), .sck(media_sck), .mosi(media_mosi), .uart_tx(media_uart_tx),
                 .tape_level(cassette_level), .disk_start(disk_start), .disk_write(disk_write),
                 .disk_lba(disk_lba), .disk_available(disk_available), .disk_done(disk_done),
-                .disk_success(disk_success), .disk_geometry(disk_geometry),
+                .disk_success(disk_success), .disk_geometry(disk_geometry), .disk_geometry1(disk_geometry1),
                 .buffer_address(disk_buffer_address), .buffer_data(disk_buffer_data),
                 .buffer_write(disk_buffer_write), .buffer_read(disk_buffer_read)
             );
         end else begin : no_disk
             assign {disk_available, disk_done, disk_success, disk_buffer_write} = 4'b0;
-            assign disk_geometry = 16'b0;
+            assign {disk_geometry1, disk_geometry} = 32'b0;
             assign {disk_buffer_address, disk_buffer_data} = 16'b0;
         end
-        if (!TANDOS && CASSETTE) begin : cassette
+        if (!BOOT_MENU && !TANDOS && CASSETTE) begin : cassette
             cassette_deck storage (
                 .clk(clk_27mhz), .reset(reset), .ready(media_ready), .miso(media_miso),
                 .cs_n(media_cs_n), .sck(media_sck), .mosi(media_mosi), .uart_tx(media_uart_tx),
                 .tape_level(cassette_level)
             );
-        end else if (!TANDOS && MEDIA_PROBE) begin : media
+        end else if (!BOOT_MENU && !TANDOS && MEDIA_PROBE) begin : media
             assign cassette_level = 1'b1;
             media_probe storage (
                 .clk(clk_27mhz), .reset(reset), .ready(media_ready), .miso(media_miso),
                 .cs_n(media_cs_n), .sck(media_sck), .mosi(media_mosi), .uart_tx(media_uart_tx)
             );
-        end else if (!TANDOS) begin : no_media
+        end else if (!BOOT_MENU && !TANDOS) begin : no_media
             assign cassette_level = 1'b1;
             assign media_cs_n = 1'b1;
             assign media_sck = 1'b0;
@@ -109,7 +110,7 @@ module dock #(
         end
 
         if (USB_KEYBOARD) begin : usb
-            usb_keyboard keyboard (
+            usb_keyboard #(.MENU_KEYS(BOOT_MENU)) keyboard (
                 .clk(clk_27mhz), .reset(reset),
                 .phy_clk(usb_clk), .phy_dir(usb_dir), .phy_nxt(usb_nxt),
                 .phy_reset_n(usb_reset_n), .phy_stp(usb_stp), .phy_data(usb_data),
@@ -125,7 +126,18 @@ module dock #(
             assign key_ascii = 7'd0;
         end
 
-        if (TEST_PATTERN) begin : pattern_only
+        if (BOOT_MENU) begin : menu
+            assign cassette_level = 1'b1;
+            assign cpu_probe = 1'b0;
+            assign media_uart_tx = 1'b1;
+            boot_menu controller (
+                .clk(clk_27mhz), .reset(reset), .pixel_clk(pixel_clk),
+                .cell_address(cell_address), .cell_data(cell_data),
+                .key_valid(key_valid), .key_ascii(key_ascii), .key_ready(key_ready),
+                .ready(media_ready), .miso(media_miso),
+                .cs_n(media_cs_n), .sck(media_sck), .mosi(media_mosi)
+            );
+        end else if (TEST_PATTERN) begin : pattern_only
             assign cell_data = 8'h20;
             assign cpu_probe = 1'b0;
             assign key_ready = 1'b0;
@@ -139,7 +151,7 @@ module dock #(
                 .key_valid(key_valid), .key_ascii(key_ascii), .key_ready(key_ready),
                 .cassette_level(cassette_level), .disk_start(disk_start), .disk_write(disk_write),
                 .disk_lba(disk_lba), .disk_available(disk_available), .disk_done(disk_done),
-                .disk_success(disk_success), .disk_geometry(disk_geometry),
+                .disk_success(disk_success), .disk_geometry(disk_geometry), .disk_geometry1(disk_geometry1),
                 .disk_buffer_address(disk_buffer_address), .disk_buffer_data(disk_buffer_data),
                 .disk_buffer_write(disk_buffer_write), .disk_buffer_read(disk_buffer_read)
             );
@@ -148,7 +160,7 @@ module dock #(
 
     wire [23:0] rgb;
     wire active, hsync, vsync;
-    text_video video (
+    text_video #(.BOOT_MENU(BOOT_MENU)) video (
         .clk(pixel_clk), .reset(pixel_reset), .cell_address(cell_address),
         .cell_data(cell_data), .active(active), .hsync(hsync), .vsync(vsync),
         .rgb(rgb), .test_pattern(TEST_PATTERN != 0)

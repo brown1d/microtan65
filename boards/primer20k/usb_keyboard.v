@@ -1,4 +1,4 @@
-module usb_keyboard (
+module usb_keyboard #(parameter MENU_KEYS = 0) (
     input wire clk, reset,
     input wire phy_clk, phy_dir, phy_nxt,
     output wire phy_reset_n, phy_stp,
@@ -43,7 +43,7 @@ module usb_keyboard (
     wire host_valid;
     wire [6:0] host_ascii;
     wire mailbox_empty = request_toggle == acknowledge_sync[1];
-    hid_ascii decoder (
+    hid_ascii #(.MENU_KEYS(MENU_KEYS)) decoder (
         .clk(phy_clk), .reset(!ready), .connected(ports_connected[0]),
         .report(report && !report_port && typ == 2'd1), .modifiers(modifiers), .usages(usages),
         .ready(mailbox_empty), .valid(host_valid), .ascii(host_ascii)

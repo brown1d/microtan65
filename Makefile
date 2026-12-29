@@ -17,11 +17,11 @@ USB_VENDOR := rtl/third_party/usb_hid_host
 USB := $(USB_VENDOR)/usb_hid_host.sv $(USB_VENDOR)/ukp.sv $(USB_VENDOR)/hid.sv \
 	$(USB_VENDOR)/usb_hid_host_rom.v rtl/hid_ascii.v $(BOARD)/usb3317.v $(BOARD)/usb_keyboard.v
 USB_ROM := $(USB_VENDOR)/usb_hid_host_rom.mem
-MEDIA := $(BOARD)/media_spi.v $(BOARD)/media_probe.v $(BOARD)/media_rpc.v $(BOARD)/cassette_deck.v $(BOARD)/sector_spi.v $(BOARD)/dock_media.v
+MEDIA := $(BOARD)/media_spi.v $(BOARD)/media_probe.v $(BOARD)/media_rpc.v $(BOARD)/cassette_deck.v $(BOARD)/sector_spi.v $(BOARD)/dock_media.v $(BOARD)/boot_menu.v
 PART := GW2A-LV18PG256C8/I7
 FAMILY := GW2A-18
 
-.PHONY: all images sim sim-tanbug sim-basic sim-media bitstreams blink pattern phase1 phase2 phase3 phase4 phase4-tang phase4-teensy phase5 phase5-tang phase5-teensy teensy-sram-loader sim-tandos program tanbug tanex tanram
+.PHONY: all images sim sim-tanbug sim-basic sim-media bitstreams blink pattern phase1 phase2 phase3 phase4 phase4-tang phase4-teensy phase5 phase5-tang phase5-teensy teensy-sram-loader boot-menu sim-boot-menu sim-tandos program tanbug tanex tanram
 all: sim
 
 images:
@@ -132,9 +132,9 @@ build/pattern.pnr.json build/phase1.pnr.json build/tanbug.pnr.json build/tanex.p
 build/pattern.pnr.json build/phase1.pnr.json build/tanbug.pnr.json build/tanex.pnr.json build/tanram.pnr.json: $(BOARD)/dock.cst
 build/tanbug.pnr.json build/tanex.pnr.json build/tanram.pnr.json: SDC = $(BOARD)/dock_usb.sdc
 build/tanbug.pnr.json build/tanex.pnr.json build/tanram.pnr.json: $(BOARD)/dock_usb.sdc
-build/phase4.pnr.json build/phase5.pnr.json: CST = $(BOARD)/dock.cst
-build/phase4.pnr.json build/phase5.pnr.json: SDC = $(BOARD)/dock_usb.sdc
-build/phase4.pnr.json build/phase5.pnr.json: $(BOARD)/dock.cst $(BOARD)/dock_usb.sdc
+build/phase4.pnr.json build/phase5.pnr.json build/boot-menu.pnr.json: CST = $(BOARD)/dock.cst
+build/phase4.pnr.json build/phase5.pnr.json build/boot-menu.pnr.json: SDC = $(BOARD)/dock_usb.sdc
+build/phase4.pnr.json build/phase5.pnr.json build/boot-menu.pnr.json: $(BOARD)/dock.cst $(BOARD)/dock_usb.sdc
 SDC = $(BOARD)/dock.sdc
 
 build/%.pnr.json: build/%.json $(BOARD)/dock.sdc
@@ -171,3 +171,20 @@ teensy-sram-loader:
 	$(ARDUINO_CLI) --config-file "$(TEENSY_CONFIG)" compile --fqbn teensy:avr:teensy41 \
 		--build-property "build.flags.defs=-D__IMXRT1062__ -DTEENSYDUINO=160 -DTEENSY_SRAM_LOADER" \
 		--build-path build/teensy-sram-loader firmware/phase4_media
+
+boot-menu: build/boot-menu.fs
+
+build/union_flag.hex build/police_box.hex: build/%.hex: scripts/boot_art.py | build
+	$(PYTHON) scripts/boot_art.py $*
+
+build/boot-menu.json: $(DOCK) $(USB) $(USB_ROM) $(MEDIA) build/font.hex build/union_flag.hex build/police_box.hex
+	$(YOSYS) -l build/boot-menu-synth.log -p 'read_verilog -sv $(DOCK) $(USB) $(MEDIA); chparam -set USB_KEYBOARD 1 -set BOOT_MENU 1 dock; synth_gowin -family gw2a -top dock -json $@'
+
+build/font.hex: scripts/images.py | build
+	$(PYTHON) scripts/images.py
+
+sim-boot-menu: build/font.hex build/union_flag.hex build/police_box.hex build/boot_menu_tb.vvp
+	$(VVP) build/boot_menu_tb.vvp
+
+build/boot_menu_tb.vvp: $(BOARD)/boot_menu.v $(BOARD)/media_rpc.v $(BOARD)/media_spi.v rtl/text_video.v sim/boot_menu_tb.v | build
+	$(IVERILOG) -g2012 -s boot_menu_tb -o $@ $^

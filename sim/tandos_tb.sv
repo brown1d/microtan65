@@ -5,13 +5,13 @@ module tandos_tb;
     always #5 clk = !clk;
     wire key_ready, disk_start, disk_write, disk_available, disk_done, disk_success, buffer_write;
     wire [11:0] lba;
-    wire [15:0] geometry;
+    wire [15:0] geometry, geometry1;
     wire [7:0] buffer_address, buffer_data, buffer_read;
     microtan #(.ROM_FILE("build/phase5/monitor.hex"), .RAM_LIMIT(16'hbc00),
                .CLOCKS_PER_CPU_CYCLE(1), .TANDOS(1)) dut (
         .clk(clk), .reset(reset), .pixel_clk(1'b0), .cell_address(9'b0), .cell_data(),
         .cpu_cycle(), .key_valid(key_valid), .key_ascii(key), .key_ready(key_ready),
-        .cassette_level(1'b1), .disk_geometry(geometry), .disk_start(disk_start),
+        .cassette_level(1'b1), .disk_geometry(geometry), .disk_geometry1(geometry1), .disk_start(disk_start),
         .disk_write(disk_write), .disk_lba(lba), .disk_available(disk_available),
         .disk_done(disk_done), .disk_success(disk_success),
         .disk_buffer_address(buffer_address), .disk_buffer_data(buffer_data),
@@ -25,41 +25,47 @@ module tandos_tb;
     sector_spi #(.POLL_CYCLES(300)) transport (
         .clk(clk), .reset(reset), .start(disk_start), .write_sector(disk_write), .lba(lba),
         .available(disk_available), .done(disk_done), .success(disk_success),
-        .geometry(geometry), .buffer_address(buffer_address), .buffer_data(buffer_data),
+        .geometry(geometry), .geometry1(geometry1), .buffer_address(buffer_address), .buffer_data(buffer_data),
         .buffer_write(buffer_write), .buffer_read(buffer_read), .request(request),
         .request_ready(!reply_valid), .reply_valid(reply_valid), .reply_ok(reply_ok),
         .command(command), .argument(argument), .reply(reply)
     );
     localparam IMAGE_BYTES = 204800;
     reg [7:0] image [0:IMAGE_BYTES-1];
+    reg [7:0] scratch [0:IMAGE_BYTES-1];
     reg [7:0] pending [0:255];
     integer offset = 0, writes = 0, received = 0, reads = 0;
-    reg mounted = 0, writable = 0;
+    reg mounted = 0, scratch_mounted = 0, writable = 0, scratch_selected = 0;
+    wire [9:0] sector_number = {command[1:0], argument};
     always @(posedge clk) begin
         reply_valid <= request && !reply_valid;
         if (request && !reply_valid) begin
             reply_ok <= 1;
             reply <= 0;
             case (command)
-                8'h38: reply <= mounted ? {writable, 7'd80, 8'd10} : 16'b0;
-                8'h30: reply <= {image[offset + 2*argument], image[offset + 2*argument + 1]};
+                8'h38: reply <= mounted ? {1'b0, 7'd80, 8'd10} : 16'b0;
+                8'h39: reply <= scratch_mounted ? {writable, 7'd80, 8'd10} : 16'b0;
+                8'h30: reply <= scratch_selected ?
+                    {scratch[offset + 2*argument], scratch[offset + 2*argument + 1]} :
+                    {image[offset + 2*argument], image[offset + 2*argument + 1]};
                 8'h35: begin
                     pending[received] <= argument;
                     received <= received + 1;
                 end
                 8'h36: begin
-                    if (received != 256)
-                        $fatal(1, "Incomplete sector commit");
+                    if (!scratch_selected || received != 256)
+                        $fatal(1, "Commit must target a complete scratch sector");
                     for (integer i = 0; i < 256; i++)
-                        image[offset + i] <= pending[i];
+                        scratch[offset + i] <= pending[i];
                     writes <= writes + 1;
                 end
                 default: begin
                     if ((command[7:4] == 2 || command[7:4] == 4) &&
-                        {command[3:0], argument} < 800 && mounted) begin
-                        if (command[7:4] == 4 && !writable)
+                        sector_number < 800 && (command[2] ? scratch_mounted : mounted)) begin
+                        if (command[7:4] == 4 && !(command[2] && writable))
                             $fatal(1, "Write attempted on read-only image");
-                        offset <= {command[3:0], argument, 8'b0};
+                        scratch_selected <= command[2];
+                        offset <= {sector_number, 8'b0};
                         reads <= reads + (command[7:4] == 2);
                         received <= 0;
                     end else begin
@@ -123,6 +129,8 @@ module tandos_tb;
         count = $fread(image, fd);
         $fclose(fd);
         if (count != IMAGE_BYTES) $fatal(1, "Unexpected disk image size");
+        for (integer i = 0; i < IMAGE_BYTES; i++)
+            scratch[i] = image[i];
         repeat (4) @(negedge clk);
         reset = 0;
         expect_text("0>");
@@ -152,8 +160,11 @@ module tandos_tb;
         expect_text("0>");
         @(negedge clk);
         mounted = 1;
+        scratch_mounted = 1;
         writable = 1;
-        wait (geometry[15]);
+        wait (geometry1[15]);
+        say("DRV1");
+        expect_text("1>");
         @(negedge clk);
         for (integer i = 0; i < 8; i++)
             dut.ram[16'h800 + i] = 8'h91 + i;
@@ -167,16 +178,18 @@ module tandos_tb;
         if (writes != 3)
             $fatal(1, "DSAVE did not commit the file, directory, and allocation metadata");
         #200000;
-        expect_text("0>");
+        expect_text("1>");
         @(negedge clk);
-        mounted = 0;
-        wait (geometry == 0);
+        scratch_mounted = 0;
+        wait (geometry1 == 0);
+        if (geometry[14:8] == 0)
+            $fatal(1, "Ejecting scratch affected drive 0");
         @(negedge clk);
         for (integer i = 0; i < 8; i++)
             dut.ram[16'h800 + i] = 0;
-        mounted = 1;
+        scratch_mounted = 1;
         writable = 0;
-        wait (geometry[14:8] != 0);
+        wait (geometry1[14:8] != 0);
         say("DLOAD P5TEST.BIN");
         for (integer i = 0; i < 600 && dut.ram[16'h807] !== 8'h98; i++)
             #50000;
@@ -185,7 +198,7 @@ module tandos_tb;
                 $fatal(1, "Saved byte %0d did not survive a remount", i);
         // Let DLOAD finish its disk work and return to TANBUG's keyboard wait.
         wait (dut.processor.PC == 16'hfe05);
-        $display("PASS TANDOS writable scratch save, eject, and read-only reload");
+        $display("PASS TANDOS drive 1 save, eject and reload with drive 0 mounted read-only");
 
         $finish;
     end

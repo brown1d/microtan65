@@ -14,6 +14,10 @@ public:
         return move(0x1f, 6) && reg(0x11, idcode) && reg(0x41, status);
     }
 
+    bool bootFlash() {
+        return move(0x1f, 6) && instruction(0x3a) && instruction(0x3c) && instruction(0x02);
+    }
+
     template<class Image> const char *load(Image &image, uint32_t &status, uint32_t &usercode) {
         uint32_t idcode;
         if (!probe(idcode, status))

@@ -10,7 +10,7 @@ module tandos_fdc #(
     input wire [7:0] data_in,
     output reg [7:0] data_out,
     output wire irq, so,
-    input wire [15:0] geometry,
+    input wire [15:0] geometry, geometry1,
     input wire media_available, media_done, media_success,
     output wire media_start, media_write,
     output reg [11:0] media_lba,
@@ -29,14 +29,18 @@ module tandos_fdc #(
     reg [7:0] errors;
     reg [2:0] force_mask;
     reg was_ready;
-    wire selected_drive = control[4:2] == 0;
-    wire [6:0] tracks = geometry[14:8];
-    wire [3:0] sectors = geometry[3:0];
+    // TANDOS numbers the two sides of the first physical drive as 0: and 1:.
+    wire selected_drive = control[3:2] == 0;
+    wire side = control[4];
+    wire [15:0] selected_geometry = side ? geometry1 : geometry;
+    wire [6:0] tracks = selected_geometry[14:8];
+    wire [3:0] sectors = selected_geometry[3:0];
     wire mounted = selected_drive && tracks != 0;
-    wire protected_disk = mounted && !geometry[15];
+    wire protected_disk = mounted && !selected_geometry[15];
     wire index = mounted && index_count < INDEX_CYCLES / 50;
     wire index_entry = mounted && index_count == INDEX_CYCLES - 1;
-    wire [11:0] track_base = {4'b0, track} * sectors;
+    wire [9:0] track_base = {2'b0, track} * sectors;
+    wire [9:0] block_number = track_base + {2'b0, sector} - 10'd1;
     wire data_access = select && rs == 3 && write == receiving;
     wire transfer = state == STREAM && drq && data_access;
     wire restart = select && write && rs == 0;
@@ -82,7 +86,7 @@ module tandos_fdc #(
                     data_out = stream_data;
                     if (address_read) case (position[2:0])
                         0: data_out = head;
-                        1: data_out = 0;
+                        1: data_out = {7'b0, side};
                         2: data_out = 1;
                         3: data_out = 1;
                         4: data_out = address_crc[15:8];
@@ -255,12 +259,12 @@ module tandos_fdc #(
                             state <= STREAM;
                             sector <= head;
                             last_byte <= 5;
-                            address_crc <= crc_byte(crc_byte(crc_byte(crc_byte(16'hef21, head), 0), 1), 1);
+                            address_crc <= crc_byte(crc_byte(crc_byte(crc_byte(16'hef21, head), {7'b0, side}), 1), 1);
                         end else if (data_in[7:6] != 2'b10 ||
                                      track != head || sector == 0 || sector > {4'b0, sectors})
                             errors <= 8'h10;
                         else begin
-                            media_lba <= track_base + {4'b0, sector} - 12'd1;
+                            media_lba <= {1'b0, side, block_number};
                             state <= data_in[5] ? STREAM : FETCH;
                         end
                     end
